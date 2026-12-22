@@ -1,0 +1,18 @@
+[project]
+name = "agent-sdk"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28",
+    "opentelemetry-api>=1.46.2",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.46.2",
+    "opentelemetry-sdk>=1.46.2",
+    "pydantic>=2",
+    "starlette>=1.11.2",
+    "temporalio>=1.38.0",
+    "uvicorn>=0.58.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
