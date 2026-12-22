@@ -1,0 +1,26 @@
+name: Release
+
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release:
+    uses: spudossity/actions/.github/workflows/release.yml@7f802a73f41cd885b523bccf76b9f9bc3497e174 # v0.3.0
+
+  images:
+    name: release images
+    needs: release
+    if: needs.release.outputs.release_created == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/build-push.yml
+    with:
+      version: ${{ needs.release.outputs.tag_name }}
+      sha: ${{ needs.release.outputs.sha }}
