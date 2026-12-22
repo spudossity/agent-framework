@@ -1,0 +1,35 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>spudossity/.github"
+  ],
+  "packageRules": [
+    {
+      "description": "Keep the .NET SDK on the .NET 10 LTS track",
+      "matchDatasources": [
+        "dotnet-version"
+      ],
+      "allowedVersions": "< 11.0.0"
+    },
+    {
+      "description": "Keep mcr.microsoft.com/dotnet/* images on the .NET 10 LTS track",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "/^mcr\\.microsoft\\.com\\/dotnet\\//"
+      ],
+      "allowedVersions": "/^(?:[0-9]|10)\\./"
+    },
+    {
+      "description": "Keep Microsoft.Extensions.* and Microsoft.AspNetCore.* packages on the .NET 10 LTS track",
+      "matchDatasources": [
+        "nuget"
+      ],
+      "matchPackageNames": [
+        "/^Microsoft\\.(Extensions|AspNetCore)\\./"
+      ],
+      "allowedVersions": "< 11.0.0"
+    }
+  ]
+}
