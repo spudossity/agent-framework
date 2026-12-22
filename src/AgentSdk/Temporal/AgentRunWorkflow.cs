@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentSdk.Contracts;
+using AgentSdk.Sessions;
 using Temporalio.Common;
 using Temporalio.Exceptions;
 using Temporalio.Workflows;
@@ -20,6 +21,15 @@ public sealed record DelegateActivityInput(
     int RemainingTurns,
     int? ParentDeadlineMs);
 
+public sealed record LoadSessionActivityInput(string UserId, string SessionId);
+
+public sealed record AppendSessionActivityInput(
+    string UserId,
+    string SessionId,
+    long ExpectedVersion,
+    Guid IdempotencyKey,
+    IReadOnlyList<JsonElement> Messages);
+
 [Workflow("AgentRunWorkflow")]
 public sealed class AgentRunWorkflow
 {
@@ -38,6 +48,8 @@ public sealed class AgentRunWorkflow
             nameof(UnknownModelAliasException),
             nameof(UnknownPeerException),
             nameof(DelegationBudgetExhaustedException),
+            nameof(SessionConflictException),
+            nameof(SessionStoreNotConfiguredException),
         ],
     };
 
@@ -48,8 +60,12 @@ public sealed class AgentRunWorkflow
         var started = Workflow.UtcNow;
         var usage = new TaskUsage();
         var turns = 0;
-        var messages = new List<JsonElement> { InitialMessage(request) };
+        var initialMessage = InitialMessage(request);
+        var messages = new List<JsonElement> { initialMessage };
         var budget = request.Budget;
+        var sessionId = request.SessionId;
+        var userId = request.UserId;
+        SessionSnapshot? session = null;
 
         AgentTaskResult Done(TaskStatus status, JsonElement? output = null, TaskError? error = null)
         {
@@ -66,6 +82,19 @@ public sealed class AgentRunWorkflow
 
         try
         {
+            if (sessionId is not null || userId is not null)
+            {
+                if (!SessionIds.IsValid(sessionId) || !SessionIds.IsValid(userId))
+                {
+                    return Done(TaskStatus.Failed, error: new TaskError("invalid_session", "session_id and user_id must both be set and match " + SessionIds.Pattern));
+                }
+                session = await Workflow.ExecuteActivityAsync<SessionSnapshot>(
+                    "LoadSessionActivity",
+                    [new LoadSessionActivityInput(userId!, sessionId!)],
+                    new ActivityOptions { StartToCloseTimeout = ActivityTimeout, RetryPolicy = Retry });
+                messages.InsertRange(0, session.Messages);
+            }
+
             while (true)
             {
                 if (turns >= budget.MaxTurns)
@@ -89,6 +118,20 @@ public sealed class AgentRunWorkflow
                 }
                 if (turn.IsFinal)
                 {
+                    if (session is not null)
+                    {
+                        await Workflow.ExecuteActivityAsync<SessionAppendResult>(
+                            "AppendSessionActivity",
+                            [
+                                new AppendSessionActivityInput(
+                                    userId!,
+                                    sessionId!,
+                                    session.Version,
+                                    request.TaskId,
+                                    [initialMessage, FinalAssistantMessage(turn)]),
+                            ],
+                            new ActivityOptions { StartToCloseTimeout = ActivityTimeout, RetryPolicy = Retry });
+                    }
                     return Done(TaskStatus.Completed, turn.Output ?? TextOutput(turn.Text));
                 }
 
@@ -157,6 +200,13 @@ public sealed class AgentRunWorkflow
 
     private static JsonElement InitialMessage(AgentTaskRequest request) =>
         JsonDefaults.ToElement(new JsonObject { ["role"] = "user", ["content"] = JsonDefaults.Canonical(request.Input) });
+
+    private static JsonElement FinalAssistantMessage(ModelTurnResult turn) =>
+        JsonDefaults.ToElement(new JsonObject
+        {
+            ["role"] = "assistant",
+            ["content"] = turn.Text ?? (turn.Output is { } output ? JsonDefaults.Canonical(output) : null),
+        });
 
     private static JsonElement AssistantMessage(ModelTurnResult turn)
     {

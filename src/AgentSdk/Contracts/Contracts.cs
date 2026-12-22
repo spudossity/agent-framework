@@ -105,6 +105,8 @@ public sealed record AgentTaskRequest
 {
     public required Guid TaskId { get; init; }
     public Guid? ParentTaskId { get; init; }
+    public string? SessionId { get; init; }
+    public string? UserId { get; init; }
     public required string CallerAgent { get; init; }
     public required string SkillId { get; init; }
     public JsonElement Input { get; init; } = JsonDefaults.ToElement(new Dictionary<string, string>());

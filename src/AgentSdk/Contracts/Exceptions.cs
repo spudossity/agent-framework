@@ -113,3 +113,25 @@ public sealed class A2AException : Exception
 
     public int Code { get; }
 }
+
+public sealed class SessionConflictException : Exception
+{
+    public SessionConflictException(long expectedVersion, long actualVersion)
+        : base($"session version conflict: expected {expectedVersion}, found {actualVersion}")
+    {
+        ExpectedVersion = expectedVersion;
+        ActualVersion = actualVersion;
+    }
+
+    public long ExpectedVersion { get; }
+
+    public long ActualVersion { get; }
+}
+
+public sealed class SessionStoreNotConfiguredException : Exception
+{
+    public SessionStoreNotConfiguredException()
+        : base("session store is not configured")
+    {
+    }
+}

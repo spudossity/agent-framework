@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentSdk.Contracts;
 using AgentSdk.Observability;
+using AgentSdk.Sessions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -88,6 +89,11 @@ public static class A2AServer
                 catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
                 {
                     return Error(rpcId, InvalidParams, ex.Message);
+                }
+                if ((task.SessionId is not null || task.UserId is not null)
+                    && (!SessionIds.IsValid(task.SessionId) || !SessionIds.IsValid(task.UserId)))
+                {
+                    return Error(rpcId, InvalidParams, $"session_id and user_id must both be set and match {SessionIds.Pattern}");
                 }
                 span?.SetTag(Telemetry.TemporalWorkflowId, task.TaskId.ToString());
                 return Ok(rpcId, await backend.SendAsync(task, ct));
