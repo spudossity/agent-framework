@@ -20,7 +20,8 @@ public sealed class McpToolClient : IMcpToolClient, IAsyncDisposable
     private readonly ToolPolicy _policy;
     private readonly string _agent;
     private readonly HttpClient _transport;
-    private readonly Dictionary<string, Task<McpClient>> _clients = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, McpClient> _clients = new(StringComparer.Ordinal);
+    private readonly List<HttpClientTransport> _transports = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public McpToolClient(IReadOnlyDictionary<string, Uri> servers, ToolPolicy policy, string agent, HttpClient http)
@@ -97,14 +98,23 @@ public sealed class McpToolClient : IMcpToolClient, IAsyncDisposable
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            if (!_clients.TryGetValue(server, out var client))
+            if (_clients.TryGetValue(server, out var client))
             {
-                client = McpClient.CreateAsync(
-                    new HttpClientTransport(new HttpClientTransportOptions { Endpoint = uri }, _transport),
-                    cancellationToken: cancellationToken);
-                _clients[server] = client;
+                return client;
             }
-            return await client;
+            var transport = new HttpClientTransport(new HttpClientTransportOptions { Endpoint = uri }, _transport);
+            try
+            {
+                client = await McpClient.CreateAsync(transport, cancellationToken: cancellationToken);
+            }
+            catch
+            {
+                await transport.DisposeAsync();
+                throw;
+            }
+            _clients[server] = client;
+            _transports.Add(transport);
+            return client;
         }
         finally
         {
@@ -114,13 +124,25 @@ public sealed class McpToolClient : IMcpToolClient, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var client in _clients.Values)
+        await _gate.WaitAsync();
+        try
         {
-            if (client.IsCompletedSuccessfully)
+            foreach (var client in _clients.Values)
             {
-                await (await client).DisposeAsync();
+                await client.DisposeAsync();
             }
+            _clients.Clear();
+            foreach (var transport in _transports)
+            {
+                await transport.DisposeAsync();
+            }
+            _transports.Clear();
         }
+        finally
+        {
+            _gate.Release();
+        }
+        _transport.Dispose();
         _gate.Dispose();
     }
 }

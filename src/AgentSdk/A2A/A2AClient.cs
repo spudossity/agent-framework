@@ -68,16 +68,30 @@ public sealed class A2AClient : IA2AClient
         };
         Telemetry.Inject(request);
         using var response = await _http.SendAsync(request, cancellationToken);
-        response.EnsureSuccessStatusCode();
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        using var document = await ParseRpcResponseAsync(response, cancellationToken);
         var root = document.RootElement;
-        if (root.TryGetProperty("error", out var error))
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out var error))
         {
             var code = error.TryGetProperty("code", out var c) ? c.GetInt32() : -1;
             var message = error.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
             throw new A2AException(code, message);
         }
+        response.EnsureSuccessStatusCode();
         return JsonDefaults.Deserialize<AgentTaskResult>(root.GetProperty("result"));
+    }
+
+    private static async Task<JsonDocument> ParseRpcResponseAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        var text = await response.Content.ReadAsStringAsync(cancellationToken);
+        try
+        {
+            return JsonDocument.Parse(text);
+        }
+        catch (JsonException) when (!response.IsSuccessStatusCode)
+        {
+            response.EnsureSuccessStatusCode();
+            throw;
+        }
     }
 
     private static Uri Join(Uri baseUrl, string path) => new(baseUrl.ToString().TrimEnd('/') + path);

@@ -205,6 +205,35 @@ public class A2AClientTests
         Assert.Equal(-32001, error.Code);
     }
 
+    [Theory]
+    [InlineData(-32700, "Parse error")]
+    [InlineData(-32600, "Invalid Request")]
+    public async Task Http400JsonRpcErrorRaisesA2AException(int code, string message)
+    {
+        var body = $$$"""{"jsonrpc":"2.0","id":null,"error":{"code":{{{code}}},"message":"{{{message}}}"}}""";
+        var handler = new StubHandler(_ => Http.JsonResponse(body, HttpStatusCode.BadRequest));
+        var client = new A2AClient(Http.Client(handler));
+
+        var error = await Assert.ThrowsAsync<A2AException>(() => client.GetTaskAsync(new Uri("http://localhost"), TestData.TaskId));
+
+        Assert.Equal(code, error.Code);
+        Assert.Contains(message, error.Message);
+    }
+
+    [Fact]
+    public async Task NonJsonRpcHttpErrorRaisesHttpRequestException()
+    {
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.BadGateway)
+        {
+            Content = new StringContent("bad gateway"),
+        });
+        var client = new A2AClient(Http.Client(handler));
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetTaskAsync(new Uri("http://localhost"), TestData.TaskId));
+
+        Assert.Equal(HttpStatusCode.BadGateway, error.StatusCode);
+    }
+
     private sealed class SpyHandler(HttpClient inner) : HttpMessageHandler
     {
         public List<(string? Traceparent, string Body)> Seen { get; } = [];

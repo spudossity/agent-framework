@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Text.Json;
 using AgentSdk.Contracts;
 using AgentSdk.Mcp;
@@ -172,6 +173,36 @@ public class McpTests : IClassFixture<McpFixture>
         await using var client = _fixture.CreateClient(tokenProvider: _ => Task.FromResult<string?>(null));
         await client.CallToolAsync("search/query", TestData.Json("{}"));
         Assert.All(_fixture.Seen, s => Assert.Null(s.Authorization));
+    }
+
+    [Fact]
+    public async Task TransientConnectFailureDoesNotPoisonServer()
+    {
+        var calls = 0;
+        await using var client = _fixture.CreateClient(tokenProvider: _ =>
+            Interlocked.Increment(ref calls) == 1
+                ? throw new IOException("transient token read failure")
+                : Task.FromResult<string?>("token"));
+
+        await Assert.ThrowsAsync<IOException>(() => client.CallToolAsync("search/query", TestData.Json("{}")));
+        var result = await client.CallToolAsync("search/query", TestData.Json("{}"));
+
+        Assert.False(result.IsError);
+        Assert.Contains("ok:query", result.Content[0].GetRawText());
+    }
+
+    [Fact]
+    public async Task DisposeAsyncDisposesTransport()
+    {
+        var client = _fixture.CreateClient();
+        await client.CallToolAsync("search/query", TestData.Json("{}"));
+        var transport = (HttpClient)typeof(McpToolClient)
+            .GetField("_transport", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(client)!;
+
+        await client.DisposeAsync();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => transport.GetAsync(_fixture.Endpoint));
     }
 
     [Fact]

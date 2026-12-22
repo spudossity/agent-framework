@@ -30,7 +30,6 @@ public sealed class FoundryModelClient : IModelClient
     {
         _config = config;
         _http = http;
-        _http.Timeout = config.Timeout;
     }
 
     public string Resolve(ModelAlias alias) =>
@@ -91,11 +90,21 @@ public sealed class FoundryModelClient : IModelClient
         }
         Telemetry.Inject(request);
 
-        using var response = await _http.SendAsync(request, cancellationToken);
-        ThrowForStatus(response);
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
-        var result = ParseCompletion(document.RootElement);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_config.Timeout);
+        ModelTurnResult result;
+        try
+        {
+            using var response = await _http.SendAsync(request, timeout.Token);
+            ThrowForStatus(response);
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token);
+            result = ParseCompletion(document.RootElement);
+        }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Foundry request timed out after {_config.Timeout}", ex);
+        }
         span?.SetTag(Telemetry.GenAiUsageInputTokens, result.InputTokens);
         span?.SetTag(Telemetry.GenAiUsageOutputTokens, result.OutputTokens);
         return result;
@@ -118,7 +127,13 @@ public sealed class FoundryModelClient : IModelClient
 
     public static ModelTurnResult ParseCompletion(JsonElement payload)
     {
-        var message = payload.GetProperty("choices")[0].TryGetProperty("message", out var m) ? m : default;
+        if (!payload.TryGetProperty("choices", out var choices)
+            || choices.ValueKind != JsonValueKind.Array
+            || choices.GetArrayLength() == 0)
+        {
+            throw new ModelNonRetryableException(200, "completion has no choices");
+        }
+        var message = choices[0].TryGetProperty("message", out var m) ? m : default;
         var toolCalls = new List<ToolCall>();
         var delegations = new List<Delegation>();
         if (message.ValueKind == JsonValueKind.Object

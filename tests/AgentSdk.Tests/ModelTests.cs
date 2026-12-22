@@ -102,6 +102,54 @@ public class ModelTests
     }
 
     [Fact]
+    public async Task CallerHttpClientTimeoutIsNotMutated()
+    {
+        var http = Http.Client(new StubHandler(_ => Http.JsonResponse(TestData.Completion())));
+        var before = http.Timeout;
+        var client = new FoundryModelClient(TestData.Config with { Timeout = TimeSpan.FromSeconds(5) }, http);
+        Assert.Equal(before, http.Timeout);
+
+        await client.CompleteAsync(ModelAlias.Fast, []);
+
+        Assert.Equal(before, http.Timeout);
+        Assert.NotEqual(TimeSpan.FromSeconds(5), http.Timeout);
+    }
+
+    [Fact]
+    public async Task ConfigTimeoutAppliesPerCall()
+    {
+        var handler = new HangingHandler();
+        var http = Http.Client(handler);
+        var client = new FoundryModelClient(TestData.Config with { Timeout = TimeSpan.FromMilliseconds(100) }, http);
+
+        await Assert.ThrowsAsync<TimeoutException>(() => client.CompleteAsync(ModelAlias.Fast, []));
+
+        Assert.True(handler.Canceled);
+        Assert.Equal(TimeSpan.FromSeconds(100), http.Timeout);
+    }
+
+    [Fact]
+    public async Task CallerCancellationIsNotReportedAsTimeout()
+    {
+        var http = Http.Client(new HangingHandler());
+        var client = new FoundryModelClient(TestData.Config with { Timeout = TimeSpan.FromSeconds(30) }, http);
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.CompleteAsync(ModelAlias.Fast, [], cancellationToken: cts.Token));
+    }
+
+    [Theory]
+    [InlineData("""{"choices":[]}""")]
+    [InlineData("""{"choices":null}""")]
+    [InlineData("""{"usage":{}}""")]
+    public async Task MissingChoicesRaisesModelException(string payload)
+    {
+        var (client, _) = Make(_ => Http.JsonResponse(payload));
+        var error = await Assert.ThrowsAsync<ModelNonRetryableException>(() => client.CompleteAsync(ModelAlias.Fast, []));
+        Assert.Contains("no choices", error.Message);
+    }
+
+    [Fact]
     public void ParseCompletionKeepsCallIds()
     {
         var payload = TestData.Completion("", [
@@ -121,5 +169,24 @@ public class ModelTests
             TestData.RawCall("call_b", "delegate_agent", $$"""{"agent_url": "http://evil", "request": {{TestData.ChildRequest()}}}"""),
         ]);
         Assert.Throws<JsonException>(() => FoundryModelClient.ParseCompletion(TestData.Json(payload)));
+    }
+}
+
+internal sealed class HangingHandler : HttpMessageHandler
+{
+    public bool Canceled { get; private set; }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(System.Threading.Timeout.InfiniteTimeSpan, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            Canceled = true;
+            throw;
+        }
+        return new HttpResponseMessage(HttpStatusCode.OK);
     }
 }
