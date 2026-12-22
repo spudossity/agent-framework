@@ -108,11 +108,15 @@ public sealed class AgentRunWorkflow
                 }
                 foreach (var delegation in turn.Delegations)
                 {
+                    var child = delegation with
+                    {
+                        Request = delegation.Request with { TaskId = Workflow.NewGuid() },
+                    };
                     var sub = await Workflow.ExecuteActivityAsync<AgentTaskResult>(
                         "DelegateAgentActivity",
                         [
                             new DelegateActivityInput(
-                                delegation,
+                                child,
                                 request.TaskId,
                                 request.CallerAgent,
                                 budget.MaxTokens - usage.TotalTokens,
