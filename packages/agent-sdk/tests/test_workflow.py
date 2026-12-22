@@ -7,13 +7,18 @@ import pytest
 from agent_sdk.contracts import (
     AgentTaskRequest,
     AgentTaskResult,
-    Delegation,
     ModelTurnResult,
+    TaskUsage,
     ToolCall,
     ToolResult,
 )
 from agent_sdk.server import TemporalTaskBackend, task_queue_for
-from agent_sdk.temporal import AgentRunWorkflow, ModelActivityInput, ToolActivityInput
+from agent_sdk.temporal import (
+    AgentRunWorkflow,
+    DelegateActivityInput,
+    ModelActivityInput,
+    ToolActivityInput,
+)
 from conftest import make_request
 from temporalio import activity
 from temporalio.client import Client, WorkflowFailureError
@@ -33,12 +38,16 @@ class ScriptedActivities:
         self.turns = turns
         self.model_calls = 0
         self.tool_calls: list[str] = []
-        self.delegations = 0
+        self.delegations: list[DelegateActivityInput] = []
+        self.messages: list[list[dict[str, Any]]] = []
+        self.model_inputs: list[ModelActivityInput] = []
         self._on_model = on_model
 
     @activity.defn(name="InvokeModelActivity")
     async def invoke_model(self, inp: ModelActivityInput) -> ModelTurnResult:
         self.model_calls += 1
+        self.messages.append(inp.messages)
+        self.model_inputs.append(inp)
         if self._on_model is not None:
             await self._on_model()
         return self.turns[min(self.model_calls - 1, len(self.turns) - 1)]
@@ -49,9 +58,13 @@ class ScriptedActivities:
         return ToolResult(tool=inp.call.tool, content=[{"text": "42"}])
 
     @activity.defn(name="DelegateAgentActivity")
-    async def delegate_agent(self, delegation: Delegation) -> AgentTaskResult:
-        self.delegations += 1
-        return AgentTaskResult(task_id=delegation.request.task_id, status="completed")
+    async def delegate_agent(self, inp: DelegateActivityInput) -> AgentTaskResult:
+        self.delegations.append(inp)
+        return AgentTaskResult(
+            task_id=inp.delegation.request.task_id,
+            status="completed",
+            usage=TaskUsage(input_tokens=7, output_tokens=3, tool_calls=2),
+        )
 
 
 @pytest.fixture
@@ -79,7 +92,7 @@ async def run(
 
 FINAL = ModelTurnResult(text="done", output={"text": "done"}, input_tokens=10, output_tokens=5)
 TOOL_TURN = ModelTurnResult(
-    tool_calls=[ToolCall(tool="search/query", arguments={"q": "x"})],
+    tool_calls=[ToolCall(call_id="call_t1", tool="search/query", arguments={"q": "x"})],
     input_tokens=10,
     output_tokens=5,
 )

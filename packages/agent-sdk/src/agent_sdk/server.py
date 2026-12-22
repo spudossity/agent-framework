@@ -1,5 +1,6 @@
 import contextlib
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -52,6 +53,11 @@ class TemporalTaskBackend:
                 id=str(request.task_id),
                 task_queue=self._queue,
                 id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                execution_timeout=(
+                    timedelta(milliseconds=request.budget.deadline_ms)
+                    if request.budget.deadline_ms is not None
+                    else None
+                ),
             )
         existing = await self.get(request.task_id)
         return existing or _pending(request.task_id)
