@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/AgentSdk/AgentSdk.csproj" />
+    <ProjectReference Include="../../src/Orchestrator/Orchestrator.csproj" Aliases="OrchestratorHost" />
+    <ProjectReference Include="../../src/Specialist/Specialist.csproj" Aliases="SpecialistHost" />
+    <ProjectReference Include="../../src/ClusterMeta/ClusterMeta.csproj" Aliases="ClusterMetaHost" />
+    <ProjectReference Include="../../src/McpGateway/McpGateway.csproj" Aliases="McpGatewayHost" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

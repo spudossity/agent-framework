@@ -1,8 +1,13 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/AgentSdk/AgentSdk.csproj" />
+    <Project Path="src/Orchestrator/Orchestrator.csproj" />
+    <Project Path="src/Specialist/Specialist.csproj" />
+    <Project Path="src/ClusterMeta/ClusterMeta.csproj" />
+    <Project Path="src/McpGateway/McpGateway.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AgentSdk.Tests/AgentSdk.Tests.csproj" />
+    <Project Path="tests/VerticalSlice.Tests/VerticalSlice.Tests.csproj" />
   </Folder>
 </Solution>
