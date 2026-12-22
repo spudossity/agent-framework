@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -20,9 +21,9 @@ public sealed class McpToolClient : IMcpToolClient, IAsyncDisposable
     private readonly ToolPolicy _policy;
     private readonly string _agent;
     private readonly HttpClient _transport;
-    private readonly Dictionary<string, McpClient> _clients = new(StringComparer.Ordinal);
-    private readonly List<HttpClientTransport> _transports = [];
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly ConcurrentDictionary<string, Session> _sessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new(StringComparer.Ordinal);
+    private volatile bool _disposed;
 
     public McpToolClient(IReadOnlyDictionary<string, Uri> servers, ToolPolicy policy, string agent, HttpClient http)
     {
@@ -35,8 +36,7 @@ public sealed class McpToolClient : IMcpToolClient, IAsyncDisposable
     public async Task<IReadOnlyList<Tool>> ListToolsAsync(string server, CancellationToken cancellationToken = default)
     {
         using var scope = TraceparentScope.Push(Telemetry.CurrentTraceparent());
-        var client = await GetClientAsync(server, cancellationToken);
-        var tools = await client.ListToolsAsync(cancellationToken: cancellationToken);
+        var tools = await UseAsync(server, client => client.ListToolsAsync(cancellationToken: cancellationToken).AsTask(), cancellationToken);
         return [.. tools.Select(t => t.ProtocolTool).Where(t => _policy.IsAllowed(_agent, $"{server}/{t.Name}"))];
     }
 
@@ -70,8 +70,7 @@ public sealed class McpToolClient : IMcpToolClient, IAsyncDisposable
         }
 
         using var scope = TraceparentScope.Push(Telemetry.CurrentTraceparent());
-        var client = await GetClientAsync(server, cancellationToken);
-        var result = await client.CallToolAsync(request, cancellationToken);
+        var result = await UseAsync(server, client => client.CallToolAsync(request, cancellationToken).AsTask(), cancellationToken);
         return new ToolResult
         {
             Tool = tool,
@@ -92,17 +91,58 @@ public sealed class McpToolClient : IMcpToolClient, IAsyncDisposable
     private Uri ServerUri(string server) =>
         _servers.TryGetValue(server, out var uri) ? uri : throw new Contracts.McpException($"no MCP server configured for '{server}'");
 
-    private async Task<McpClient> GetClientAsync(string server, CancellationToken cancellationToken)
+    private async Task<T> UseAsync<T>(string server, Func<McpClient, Task<T>> call, CancellationToken cancellationToken)
     {
-        var uri = ServerUri(server);
-        await _gate.WaitAsync(cancellationToken);
+        var session = await GetSessionAsync(server, cancellationToken);
         try
         {
-            if (_clients.TryGetValue(server, out var client))
+            return await call(session.Client);
+        }
+        catch (Exception ex) when (IsSessionFailure(ex, session.Client, cancellationToken))
+        {
+            await EvictAsync(server, session);
+            throw;
+        }
+    }
+
+    private static bool IsSessionFailure(Exception ex, McpClient client, CancellationToken cancellationToken) =>
+        client.Completion.IsCompleted
+        || (ex is not McpProtocolException && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested));
+
+    private async Task EvictAsync(string server, Session session)
+    {
+        if (_sessions.TryRemove(new KeyValuePair<string, Session>(server, session)))
+        {
+            await DisposeAsync(session);
+        }
+    }
+
+    private static async ValueTask DisposeAsync(Session session)
+    {
+        await session.Client.DisposeAsync();
+        await session.Transport.DisposeAsync();
+    }
+
+    private async Task<Session> GetSessionAsync(string server, CancellationToken cancellationToken)
+    {
+        var uri = ServerUri(server);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_sessions.TryGetValue(server, out var cached))
+        {
+            return cached;
+        }
+
+        var gate = _gates.GetOrAdd(server, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_sessions.TryGetValue(server, out cached))
             {
-                return client;
+                return cached;
             }
             var transport = new HttpClientTransport(new HttpClientTransportOptions { Endpoint = uri }, _transport);
+            McpClient client;
             try
             {
                 client = await McpClient.CreateAsync(transport, cancellationToken: cancellationToken);
@@ -112,37 +152,46 @@ public sealed class McpToolClient : IMcpToolClient, IAsyncDisposable
                 await transport.DisposeAsync();
                 throw;
             }
-            _clients[server] = client;
-            _transports.Add(transport);
-            return client;
+            var session = new Session(client, transport);
+            if (_disposed)
+            {
+                await DisposeAsync(session);
+                throw new ObjectDisposedException(nameof(McpToolClient));
+            }
+            _sessions[server] = session;
+            return session;
         }
         finally
         {
-            _gate.Release();
+            gate.Release();
         }
     }
 
     public async ValueTask DisposeAsync()
     {
-        await _gate.WaitAsync();
+        _disposed = true;
+        var gates = _gates.Values.ToList();
+        foreach (var gate in gates)
+        {
+            await gate.WaitAsync();
+        }
         try
         {
-            foreach (var client in _clients.Values)
+            foreach (var session in _sessions.Values)
             {
-                await client.DisposeAsync();
+                await DisposeAsync(session);
             }
-            _clients.Clear();
-            foreach (var transport in _transports)
-            {
-                await transport.DisposeAsync();
-            }
-            _transports.Clear();
+            _sessions.Clear();
         }
         finally
         {
-            _gate.Release();
+            foreach (var gate in gates)
+            {
+                gate.Release();
+            }
+            _transport.Dispose();
         }
-        _transport.Dispose();
-        _gate.Dispose();
     }
+
+    private sealed record Session(McpClient Client, HttpClientTransport Transport);
 }

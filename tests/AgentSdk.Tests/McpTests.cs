@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol.AspNetCore;
+using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -212,5 +214,195 @@ public class McpTests : IClassFixture<McpFixture>
         await using var client = _fixture.CreateClient(tokenPath: missing);
         await Assert.ThrowsAsync<ToolNotAllowedException>(() => client.CallToolAsync("search/delete", TestData.Json("{}")));
         await Assert.ThrowsAsync<FileNotFoundException>(() => client.CallToolAsync("search/query", TestData.Json("{}")));
+    }
+}
+
+public sealed class RestartableMcpServer : IAsyncDisposable
+{
+    private readonly int _port;
+    private WebApplication? _app;
+
+    private RestartableMcpServer(int port)
+    {
+        _port = port;
+    }
+
+    public Uri Endpoint { get; private set; } = null!;
+
+    public TaskCompletionSource? Hold { get; set; }
+
+    public static async Task<RestartableMcpServer> StartAsync(int port = 0)
+    {
+        var server = new RestartableMcpServer(port);
+        await server.StartAsync();
+        return server;
+    }
+
+    public async Task StartAsync()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls(_port == 0 ? "http://127.0.0.1:0" : $"http://127.0.0.1:{_port}");
+        builder.Services.AddMcpServer()
+            .WithHttpTransport(o => o.SessionMode = HttpServerSessionMode.Stateful)
+            .WithListToolsHandler((_, _) => ValueTask.FromResult(new ListToolsResult
+            {
+                Tools = [new Tool { Name = "query", InputSchema = TestData.Json("""{"type":"object"}""") }],
+            }))
+            .WithCallToolHandler((context, _) => ValueTask.FromResult(new CallToolResult
+            {
+                Content = [new TextContentBlock { Text = "ok:" + context.Params?.Name }],
+            }));
+        _app = builder.Build();
+        _app.Use(async (_, next) =>
+        {
+            if (Hold is { } hold)
+            {
+                await hold.Task;
+            }
+            await next(_);
+        });
+        _app.MapMcp("/mcp");
+        await _app.StartAsync();
+        Endpoint = new Uri(_app.Urls.First().TrimEnd('/') + "/mcp");
+    }
+
+    public async Task StopAsync()
+    {
+        if (_app is not null)
+        {
+            await _app.DisposeAsync();
+            _app = null;
+        }
+    }
+
+    public async Task RestartAsync()
+    {
+        await StopAsync();
+        var restarted = new RestartableMcpServer(Endpoint.Port);
+        await restarted.StartAsync();
+        _app = restarted._app;
+    }
+
+    public ValueTask DisposeAsync() => new(StopAsync());
+}
+
+public class McpSessionTests
+{
+    private static readonly JsonElement EmptyArgs = TestData.Json("{}");
+
+    private static readonly ToolPolicy Policy = new()
+    {
+        Agents = new Dictionary<string, AgentToolRules> { ["orchestrator"] = new() { AllowTools = ["search/query", "slow/query"] } },
+    };
+
+    private static McpToolClient CreateClient(Dictionary<string, Uri> servers) =>
+        new(servers, Policy, "orchestrator", McpFixture.CreateHttpClient());
+
+    private static Dictionary<string, McpClient> CachedClients(McpToolClient client)
+    {
+        var sessions = (System.Collections.IDictionary)typeof(McpToolClient)
+            .GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(client)!;
+        return sessions.Keys.Cast<string>().ToDictionary(
+            k => k,
+            k => (McpClient)sessions[k]!.GetType().GetProperty("Client")!.GetValue(sessions[k])!,
+            StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public async Task CallToolReconnectsAfterServerRestart()
+    {
+        await using var server = await RestartableMcpServer.StartAsync();
+        await using var client = CreateClient(new Dictionary<string, Uri> { ["search"] = server.Endpoint });
+        Assert.False((await client.CallToolAsync("search/query", EmptyArgs)).IsError);
+        var first = CachedClients(client)["search"];
+
+        await server.StopAsync();
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.CallToolAsync("search/query", EmptyArgs));
+        Assert.Empty(CachedClients(client));
+        Assert.True(first.Completion.IsCompleted);
+
+        await server.RestartAsync();
+        var result = await client.CallToolAsync("search/query", EmptyArgs);
+
+        Assert.False(result.IsError);
+        Assert.Contains("ok:query", result.Content[0].GetRawText());
+        Assert.NotSame(first, CachedClients(client)["search"]);
+    }
+
+    [Fact]
+    public async Task ListToolsReconnectsAfterSessionLost()
+    {
+        await using var server = await RestartableMcpServer.StartAsync();
+        await using var client = CreateClient(new Dictionary<string, Uri> { ["search"] = server.Endpoint });
+        Assert.Equal(["query"], (await client.ListToolsAsync("search")).Select(t => t.Name));
+        var first = CachedClients(client)["search"];
+
+        await server.RestartAsync();
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.ListToolsAsync("search"));
+        Assert.Empty(CachedClients(client));
+        Assert.True(first.Completion.IsCompleted);
+
+        Assert.Equal(["query"], (await client.ListToolsAsync("search")).Select(t => t.Name));
+        Assert.NotSame(first, CachedClients(client)["search"]);
+    }
+
+    [Fact]
+    public async Task CallerCancellationKeepsCachedSession()
+    {
+        await using var server = await RestartableMcpServer.StartAsync();
+        await using var client = CreateClient(new Dictionary<string, Uri> { ["search"] = server.Endpoint });
+        await client.CallToolAsync("search/query", EmptyArgs);
+        var first = CachedClients(client)["search"];
+
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.CallToolAsync("search/query", EmptyArgs, cts.Token));
+
+        Assert.Same(first, CachedClients(client)["search"]);
+    }
+
+    [Fact]
+    public async Task SlowServerConnectDoesNotBlockOtherServers()
+    {
+        await using var slow = await RestartableMcpServer.StartAsync();
+        await using var fast = await RestartableMcpServer.StartAsync();
+        await using var client = CreateClient(new Dictionary<string, Uri> { ["slow"] = slow.Endpoint, ["search"] = fast.Endpoint });
+        slow.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var slowCall = client.ListToolsAsync("slow");
+        try
+        {
+            var tools = await client.ListToolsAsync("search").WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(["query"], tools.Select(t => t.Name));
+            Assert.False(slowCall.IsCompleted);
+        }
+        finally
+        {
+            slow.Hold.SetResult();
+        }
+        Assert.Equal(["query"], (await slowCall).Select(t => t.Name));
+    }
+
+    [Fact]
+    public async Task DisposeAsyncDisposesAllCachedClients()
+    {
+        await using var a = await RestartableMcpServer.StartAsync();
+        await using var b = await RestartableMcpServer.StartAsync();
+        var client = CreateClient(new Dictionary<string, Uri> { ["slow"] = a.Endpoint, ["search"] = b.Endpoint });
+        await client.ListToolsAsync("slow");
+        await client.ListToolsAsync("search");
+        var cached = CachedClients(client).Values.ToList();
+        Assert.Equal(2, cached.Count);
+
+        await client.DisposeAsync();
+
+        Assert.Empty(CachedClients(client));
+        foreach (var mcp in cached)
+        {
+            Assert.True(mcp.Completion.IsCompleted);
+        }
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => client.ListToolsAsync("search"));
     }
 }
