@@ -43,7 +43,9 @@ internal sealed class RecordingModel(IReadOnlyList<ModelTurnResult> turns)
 
 internal sealed class RecordingTools
 {
-    public DelegateActivityInput? Delegated { get; private set; }
+    public List<DelegateActivityInput> Delegations { get; } = [];
+    public DelegateActivityInput? Delegated => Delegations.LastOrDefault();
+    public int FailDelegationsBefore { get; set; }
     public List<string> ToolCalls { get; } = [];
     public Func<Task>? OnModel { get; set; }
     public int ModelCalls { get; set; }
@@ -62,7 +64,11 @@ internal sealed class RecordingTools
     [Activity("DelegateAgentActivity")]
     public Task<AgentTaskResult> DelegateAgentAsync(DelegateActivityInput input)
     {
-        Delegated = input;
+        Delegations.Add(input);
+        if (Delegations.Count <= FailDelegationsBefore)
+        {
+            throw new ApplicationFailureException("transient delegation failure");
+        }
         return Task.FromResult(new AgentTaskResult
         {
             TaskId = input.Delegation.Request.TaskId,
@@ -183,6 +189,54 @@ public class WorkflowTests(TemporalFixture fixture) : IClassFixture<TemporalFixt
         Assert.Equal(5 - 2, tools.Delegated.RemainingTurns);
         Assert.Equal((60, 35), (result.Usage.InputTokens, result.Usage.OutputTokens));
         Assert.Equal(2, result.Usage.ToolCalls);
+    }
+
+    [Fact]
+    public async Task ModelSuppliedChildTaskIdIsReplacedByWorkflowGeneratedId()
+    {
+        var (result, _, tools) = await RunAsync([TestData.DelegateTurn, TestData.Final]);
+        Assert.Equal(TaskStatus.Completed, result.Status);
+        var childId = tools.Delegated!.Delegation.Request.TaskId;
+        Assert.Equal(TestData.ChildId, TestData.DelegateTurn.Delegations[0].Request.TaskId);
+        Assert.NotEqual(TestData.ChildId, childId);
+        Assert.NotEqual(Guid.Empty, childId);
+        Assert.NotEqual(tools.Delegated.ParentTaskId, childId);
+    }
+
+    [Fact]
+    public async Task DelegationRetriesReuseTheSameWorkflowGeneratedChildTaskId()
+    {
+        var model = new RecordingModel([TestData.DelegateTurn, TestData.Final]);
+        var tools = new RecordingTools { FailDelegationsBefore = 2 };
+        var queue = "q-" + Guid.NewGuid();
+        var request = TestData.Request(Guid.NewGuid());
+        using var worker = new TemporalWorker(_env.Client, new TemporalWorkerOptions(queue)
+            .AddWorkflow<AgentRunWorkflow>()
+            .AddAllActivities(model)
+            .AddAllActivities(tools));
+        var result = await worker.ExecuteAsync(() => _env.Client.ExecuteWorkflowAsync(
+            (AgentRunWorkflow wf) => wf.RunAsync(request),
+            new WorkflowOptions(request.TaskId.ToString(), queue)));
+        Assert.Equal(TaskStatus.Completed, result.Status);
+        Assert.Equal(3, tools.Delegations.Count);
+        var ids = tools.Delegations.Select(d => d.Delegation.Request.TaskId).Distinct().ToList();
+        Assert.Single(ids);
+        Assert.NotEqual(TestData.ChildId, ids[0]);
+    }
+
+    [Fact]
+    public async Task MultipleDelegationsGetDistinctWorkflowGeneratedChildTaskIds()
+    {
+        var two = TestData.DelegateTurn with
+        {
+            Delegations = [TestData.DelegateTurn.Delegations[0], TestData.DelegateTurn.Delegations[0] with { CallId = "call_c" }],
+        };
+        var (result, _, tools) = await RunAsync([two, TestData.DelegateTurn, TestData.Final]);
+        Assert.Equal(TaskStatus.Completed, result.Status);
+        var ids = tools.Delegations.Select(d => d.Delegation.Request.TaskId).ToList();
+        Assert.Equal(3, ids.Count);
+        Assert.Equal(3, ids.Distinct().Count());
+        Assert.DoesNotContain(TestData.ChildId, ids);
     }
 
     [Fact]
