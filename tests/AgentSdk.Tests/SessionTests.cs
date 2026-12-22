@@ -78,7 +78,7 @@ public class SessionStoreTests
         var retry = await store.AppendAsync(Append(0, taskId, messages: [Msg("user", "a"), Msg("assistant", "b")]));
 
         Assert.True(retry.Deduplicated);
-        Assert.Equal(2, retry.NewVersion);
+        Assert.Equal(1, retry.NewVersion);
         Assert.Equal(["a", "b", "c", "d"], Contents(await Load(store)));
     }
 
@@ -544,4 +544,187 @@ internal sealed class RecordingMcp : IMcpToolClient
 {
     public Task<ToolResult> CallToolAsync(string tool, JsonElement arguments, CancellationToken cancellationToken = default) =>
         Task.FromResult(new ToolResult { Tool = tool, Content = [TestData.Json("""{"type": "text", "text": "42"}""")] });
+}
+
+public class SessionStoreReviewFixTests
+{
+    private static readonly SessionKey Key = new("orchestrator", "user-1", "session-1");
+
+    private static JsonElement Msg(string content) =>
+        JsonDefaults.ToElement(new Dictionary<string, string> { ["role"] = "user", ["content"] = content });
+
+    private static SessionAppendRequest Append(SessionKey key, long expected, Guid? idempotencyKey = null, string content = "x") => new()
+    {
+        Key = key,
+        ExpectedVersion = expected,
+        IdempotencyKey = idempotencyKey ?? Guid.NewGuid(),
+        Messages = [Msg(content)],
+    };
+
+    private static int EntryCount(InMemorySessionStore store)
+    {
+        var entries = typeof(InMemorySessionStore)
+            .GetField("_entries", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(store)!;
+        return (int)entries.GetType().GetProperty("Count")!.GetValue(entries)!;
+    }
+
+    [Fact]
+    public async Task DeduplicatedRetryReturnsTheVersionItsOwnAppendCommitted()
+    {
+        var store = new InMemorySessionStore();
+        var first = Guid.NewGuid();
+        await store.AppendAsync(Append(Key, 0, first));
+        await store.AppendAsync(Append(Key, 1));
+        await store.AppendAsync(Append(Key, 2));
+
+        var retry = await store.AppendAsync(Append(Key, 0, first));
+
+        Assert.True(retry.Deduplicated);
+        Assert.Equal(1, retry.NewVersion);
+        Assert.Equal(3, (await store.LoadAsync(Key, 40, 64 * 1024)).Version);
+    }
+
+    [Fact]
+    public async Task IdempotencyMapEvictsOldestKeysPastMaxStoredMessages()
+    {
+        var store = new InMemorySessionStore(new SessionStoreOptions { MaxStoredMessages = 2 });
+        var keys = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
+        for (var i = 0; i < keys.Length; i++)
+        {
+            await store.AppendAsync(Append(Key, i, keys[i]));
+        }
+
+        var recent = await store.AppendAsync(Append(Key, 0, keys[1]));
+        Assert.True(recent.Deduplicated);
+        Assert.Equal(2, recent.NewVersion);
+        Assert.True((await store.AppendAsync(Append(Key, 0, keys[2]))).Deduplicated);
+
+        await Assert.ThrowsAsync<SessionConflictException>(() => store.AppendAsync(Append(Key, 0, keys[0])));
+        Assert.Equal(3, (await store.LoadAsync(Key, 40, 64 * 1024)).Version);
+    }
+
+    [Fact]
+    public async Task AppendSweepsAbandonedExpiredSessions()
+    {
+        var time = new ManualTimeProvider();
+        var store = new InMemorySessionStore(new SessionStoreOptions { DefaultTtl = TimeSpan.FromMinutes(5) }, time);
+        var abandoned = new SessionKey("orchestrator", "user-2", "abandoned");
+        await store.AppendAsync(Append(abandoned, 0));
+        await store.AppendAsync(Append(Key, 0));
+        Assert.Equal(2, EntryCount(store));
+
+        time.Advance(TimeSpan.FromMinutes(4));
+        await store.AppendAsync(Append(Key, 1));
+        Assert.Equal(2, EntryCount(store));
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        await store.AppendAsync(Append(Key, 2));
+        Assert.Equal(1, EntryCount(store));
+        Assert.Equal(3, (await store.LoadAsync(Key, 40, 64 * 1024)).Version);
+    }
+
+    [Fact]
+    public async Task ConcurrentLoadsAndAppendsAroundExpiryNeverLoseWrites()
+    {
+        for (var i = 0; i < 300; i++)
+        {
+            var time = new ManualTimeProvider();
+            var store = new InMemorySessionStore(new SessionStoreOptions { DefaultTtl = TimeSpan.FromMinutes(1) }, time);
+            await store.AppendAsync(Append(Key, 0, content: "old"));
+            time.Advance(TimeSpan.FromMinutes(1));
+
+            var loads = Enumerable.Range(0, 3).Select(_ => Task.Run(() => store.LoadAsync(Key, 40, 64 * 1024)));
+            var append = Task.Run(() => store.AppendAsync(Append(Key, 0, content: "new")));
+            var other = Task.Run(() => store.AppendAsync(Append(new SessionKey("orchestrator", "sweep", "s"), 0)));
+            await Task.WhenAll([.. loads, append, other]);
+
+            Assert.False((await append).Deduplicated);
+            var snapshot = await store.LoadAsync(Key, 40, 64 * 1024);
+            Assert.Equal(1, snapshot.Version);
+            Assert.Equal("new", Assert.Single(snapshot.Messages).GetProperty("content").GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData("alice\n")]
+    [InlineData("alice\n\n")]
+    [InlineData("\nalice")]
+    public void TrailingOrLeadingNewlineIsRejected(string bad)
+    {
+        Assert.False(SessionIds.IsValid(bad));
+        Assert.Throws<ArgumentException>(() => new SessionKey("orchestrator", bad, "s"));
+        Assert.Throws<ArgumentException>(() => new SessionKey("orchestrator", "u", bad));
+    }
+
+    [Theory]
+    [InlineData("alice\n", "u1")]
+    [InlineData("s1", "alice\n")]
+    public async Task TrailingNewlineSessionOrUserIdIsInvalidParams(string session, string user)
+    {
+        var backend = new FakeBackend();
+        await using var host = await AgentHost.StartAsync(backend);
+        var node = System.Text.Json.Nodes.JsonNode.Parse(JsonDefaults.Serialize(TestData.Request()))!.AsObject();
+        node["session_id"] = session;
+        node["user_id"] = user;
+        var response = await host.RpcAsync("tasks/send", node);
+        Assert.Equal(-32602, response.Body.GetProperty("error").GetProperty("code").GetInt32());
+        Assert.Equal(0, backend.Starts);
+    }
+
+    private sealed class OptionsStore(SessionStoreOptions options) : ISessionStore
+    {
+        public SessionStoreOptions Options { get; } = options;
+
+        public Task<SessionSnapshot> LoadAsync(SessionKey key, int maxMessages, int maxBytes, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new SessionSnapshot { Version = 0 });
+
+        public Task<SessionAppendResult> AppendAsync(SessionAppendRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new SessionAppendResult { NewVersion = 1, Deduplicated = false });
+    }
+
+    [Fact]
+    public void ConfigureCallbackMutatesOptionsForBothRegistrations()
+    {
+        var services = new ServiceCollection();
+        services.AddInMemorySessionStore(o =>
+        {
+            o.MaxLoadedMessages = 5;
+            o.DefaultTtl = TimeSpan.FromMinutes(1);
+        });
+        using (var provider = services.BuildServiceProvider())
+        {
+            var options = provider.GetRequiredService<SessionStoreOptions>();
+            Assert.Equal(5, options.MaxLoadedMessages);
+            Assert.Equal(TimeSpan.FromMinutes(1), options.DefaultTtl);
+        }
+
+        services = new ServiceCollection();
+        services.AddSessionStore<OptionsStore>(o => o.MaxStoredMessages = 7);
+        using (var provider = services.BuildServiceProvider())
+        {
+            Assert.Equal(7, provider.GetRequiredService<SessionStoreOptions>().MaxStoredMessages);
+            Assert.Equal(7, Assert.IsType<OptionsStore>(provider.GetRequiredService<ISessionStore>()).Options.MaxStoredMessages);
+        }
+    }
+
+    public static TheoryData<Action<SessionStoreOptions>> InvalidOptions =>
+    [
+        o => o.MaxLoadedMessages = 0,
+        o => o.MaxLoadedBytes = -1,
+        o => o.MaxStoredMessages = 0,
+        o => o.DefaultTtl = TimeSpan.Zero,
+        o => o.DefaultTtl = TimeSpan.FromSeconds(-1),
+    ];
+
+    [Theory]
+    [MemberData(nameof(InvalidOptions))]
+    public void InvalidOptionsAreRejectedAtRegistrationAndConstruction(Action<SessionStoreOptions> invalid)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ServiceCollection().AddInMemorySessionStore(invalid));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ServiceCollection().AddSessionStore<OptionsStore>(invalid));
+        var options = new SessionStoreOptions();
+        invalid(options);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new InMemorySessionStore(options));
+    }
 }

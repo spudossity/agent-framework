@@ -20,6 +20,7 @@ public static class SessionServiceCollectionExtensions
     {
         var options = new SessionStoreOptions();
         configure?.Invoke(options);
+        options.Validate();
         services.RemoveAll<SessionStoreOptions>();
         services.AddSingleton(options);
         services.RemoveAll<ISessionStore>();

@@ -5,7 +5,7 @@ namespace AgentSdk.Sessions;
 
 public static partial class SessionIds
 {
-    public const string Pattern = "^[A-Za-z0-9._-]{1,128}$";
+    public const string Pattern = @"\A[A-Za-z0-9._-]{1,128}\z";
 
     public static bool IsValid(string? value) => value is not null && IdPattern().IsMatch(value);
 
@@ -63,11 +63,19 @@ public sealed record SessionAppendResult
 
 public sealed record SessionStoreOptions
 {
-    public int MaxLoadedMessages { get; init; } = 40;
+    public int MaxLoadedMessages { get; set; } = 40;
 
-    public int MaxLoadedBytes { get; init; } = 64 * 1024;
+    public int MaxLoadedBytes { get; set; } = 64 * 1024;
 
-    public int MaxStoredMessages { get; init; } = 200;
+    public int MaxStoredMessages { get; set; } = 200;
 
-    public TimeSpan DefaultTtl { get; init; } = TimeSpan.FromHours(24);
+    public TimeSpan DefaultTtl { get; set; } = TimeSpan.FromHours(24);
+
+    internal void Validate()
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxLoadedMessages, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxLoadedBytes, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxStoredMessages, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(DefaultTtl, TimeSpan.Zero);
+    }
 }
