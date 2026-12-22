@@ -164,7 +164,7 @@ public class ApprovalTests(TemporalFixture fixture) : IClassFixture<TemporalFixt
         await worker.ExecuteAsync(async () =>
         {
             await backend.SendAsync(request);
-            var handle = _env.Client.GetWorkflowHandle<AgentRunWorkflow, AgentTaskResult>(request.TaskId.ToString());
+            var handle = _env.Client.GetWorkflowHandle<AgentRunWorkflow, AgentTaskResult>($"agent:approval-backend:{request.TaskId}");
             await WaitForApprovalAsync(handle);
 
             var got = await backend.GetAsync(request.TaskId);

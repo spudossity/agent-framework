@@ -6,6 +6,7 @@ using AgentSdk.Model;
 using AgentSdk.Temporal;
 using Temporalio.Activities;
 using Temporalio.Api.Enums.V1;
+using Temporalio.Api.OperatorService.V1;
 using Temporalio.Client;
 using Temporalio.Exceptions;
 using Temporalio.Testing;
@@ -23,6 +24,18 @@ public sealed class TemporalFixture : IAsyncLifetime
         Env = await WorkflowEnvironment.StartTimeSkippingAsync(new WorkflowEnvironmentStartTimeSkippingOptions
         {
             DataConverter = TemporalDataConverter.Instance,
+        });
+        await Env.Client.Connection.OperatorService.AddSearchAttributesAsync(new AddSearchAttributesRequest
+        {
+            Namespace = Env.Client.Options.Namespace,
+            SearchAttributes =
+            {
+                ["AgentName"] = IndexedValueType.Keyword,
+                ["UserId"] = IndexedValueType.Keyword,
+                ["SessionId"] = IndexedValueType.Keyword,
+                ["ParentTaskId"] = IndexedValueType.Keyword,
+                ["SkillId"] = IndexedValueType.Keyword,
+            },
         });
     }
 
@@ -294,8 +307,8 @@ public class WorkflowTests(TemporalFixture fixture) : IClassFixture<TemporalFixt
         Assert.NotNull(got);
         Assert.Equal(TaskStatus.Completed, got!.Status);
         Assert.Single(model.Inputs);
-        var description = await _env.Client.GetWorkflowHandle(request.TaskId.ToString()).DescribeAsync();
-        Assert.Equal(request.TaskId.ToString(), description.Id);
+        var description = await _env.Client.GetWorkflowHandle($"agent:specialist:{request.TaskId}").DescribeAsync();
+        Assert.Equal($"agent:specialist:{request.TaskId}", description.Id);
         Assert.Null(await backend.GetAsync(Guid.NewGuid()));
         Assert.Null(await backend.CancelAsync(Guid.NewGuid()));
     }

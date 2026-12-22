@@ -95,7 +95,7 @@ public static class A2AServer
                 {
                     return Error(rpcId, InvalidParams, $"session_id and user_id must both be set and match {SessionIds.Pattern}");
                 }
-                span?.SetTag(Telemetry.TemporalWorkflowId, task.TaskId.ToString());
+                span?.SetTag(Telemetry.TemporalWorkflowId, TemporalTaskBackend.WorkflowIdFor(card.Name, task.TaskId));
                 return Ok(rpcId, await backend.SendAsync(task, ct));
             }
 

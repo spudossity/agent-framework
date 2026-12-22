@@ -28,6 +28,14 @@ public class VerticalSliceTests
         await using var temporal = await WorkflowEnvironment.StartLocalAsync(new WorkflowEnvironmentStartLocalOptions
         {
             DataConverter = AgentSdk.Temporal.TemporalDataConverter.Instance,
+            SearchAttributes =
+            [
+                Temporalio.Common.SearchAttributeKey.CreateKeyword("AgentName"),
+                Temporalio.Common.SearchAttributeKey.CreateKeyword("UserId"),
+                Temporalio.Common.SearchAttributeKey.CreateKeyword("SessionId"),
+                Temporalio.Common.SearchAttributeKey.CreateKeyword("ParentTaskId"),
+                Temporalio.Common.SearchAttributeKey.CreateKeyword("SkillId"),
+            ],
         });
         await using var upstream = await Upstream.StartAsync();
         var target = temporal.Client.Connection.Options.TargetHost!;
