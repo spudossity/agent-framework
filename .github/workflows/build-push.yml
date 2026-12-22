@@ -37,6 +37,10 @@ jobs:
             project: src/McpGateway/McpGateway.csproj
             assembly: McpGateway
             image: tools/mcp-gateway
+          - name: agent-registry
+            project: src/AgentRegistry/AgentRegistry.csproj
+            assembly: AgentRegistry
+            image: agents/agent-registry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,6 +84,10 @@ jobs:
             project: src/McpGateway/McpGateway.csproj
             assembly: McpGateway
             image: tools/mcp-gateway
+          - name: agent-registry
+            project: src/AgentRegistry/AgentRegistry.csproj
+            assembly: AgentRegistry
+            image: agents/agent-registry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
