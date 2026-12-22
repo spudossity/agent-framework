@@ -2,6 +2,7 @@ using AgentSdk.Contracts;
 using AgentSdk.Temporal;
 using Temporalio.Api.Enums.V1;
 using Temporalio.Client;
+using Temporalio.Common;
 using Temporalio.Exceptions;
 
 namespace AgentSdk.A2A;
@@ -13,13 +14,42 @@ public static class TaskQueues
 
 public sealed class TemporalTaskBackend : ITaskBackend
 {
+    private static readonly SearchAttributeKey<string> AgentNameAttribute = SearchAttributeKey.CreateKeyword("AgentName");
+    private static readonly SearchAttributeKey<string> UserIdAttribute = SearchAttributeKey.CreateKeyword("UserId");
+    private static readonly SearchAttributeKey<string> SessionIdAttribute = SearchAttributeKey.CreateKeyword("SessionId");
+    private static readonly SearchAttributeKey<string> ParentTaskIdAttribute = SearchAttributeKey.CreateKeyword("ParentTaskId");
+    private static readonly SearchAttributeKey<string> SkillIdAttribute = SearchAttributeKey.CreateKeyword("SkillId");
+
     private readonly ITemporalClient _client;
+    private readonly string _agentName;
     private readonly string _queue;
 
     public TemporalTaskBackend(ITemporalClient client, string agentName)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(agentName);
         _client = client;
+        _agentName = agentName;
         _queue = TaskQueues.For(agentName);
+    }
+
+    public static string WorkflowIdFor(string agentName, Guid taskId) => $"agent:{agentName}:{taskId}";
+
+    private SearchAttributeCollection SearchAttributesFor(AgentTaskRequest request)
+    {
+        var attributes = new SearchAttributeCollection.Builder().Set(AgentNameAttribute, _agentName);
+        SetIfPresent(attributes, UserIdAttribute, request.UserId);
+        SetIfPresent(attributes, SessionIdAttribute, request.SessionId);
+        SetIfPresent(attributes, ParentTaskIdAttribute, request.ParentTaskId?.ToString());
+        SetIfPresent(attributes, SkillIdAttribute, request.SkillId);
+        return attributes.ToSearchAttributeCollection();
+    }
+
+    private static void SetIfPresent(SearchAttributeCollection.Builder attributes, SearchAttributeKey<string> key, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            attributes.Set(key, value);
+        }
     }
 
     public async Task<AgentTaskResult> SendAsync(AgentTaskRequest request, CancellationToken cancellationToken = default)
@@ -29,8 +59,9 @@ public sealed class TemporalTaskBackend : ITaskBackend
             await _client.StartWorkflowAsync(
                 "AgentRunWorkflow",
                 [request],
-                new WorkflowOptions(request.TaskId.ToString(), _queue)
+                new WorkflowOptions(WorkflowIdFor(_agentName, request.TaskId), _queue)
                 {
+                    TypedSearchAttributes = SearchAttributesFor(request),
                     IdReusePolicy = Temporalio.Api.Enums.V1.WorkflowIdReusePolicy.RejectDuplicate,
                     ExecutionTimeout = request.Budget.DeadlineMs is { } ms ? TimeSpan.FromMilliseconds(ms) : null,
                     Rpc = new RpcOptions { CancellationToken = cancellationToken },
@@ -43,7 +74,7 @@ public sealed class TemporalTaskBackend : ITaskBackend
     }
 
     private WorkflowHandle<AgentRunWorkflow, AgentTaskResult> Handle(Guid taskId) =>
-        _client.GetWorkflowHandle<AgentRunWorkflow, AgentTaskResult>(taskId.ToString());
+        _client.GetWorkflowHandle<AgentRunWorkflow, AgentTaskResult>(WorkflowIdFor(_agentName, taskId));
 
     public async Task<AgentTaskResult?> GetAsync(Guid taskId, CancellationToken cancellationToken = default)
     {
