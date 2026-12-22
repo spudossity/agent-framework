@@ -1,0 +1,17 @@
+# Changelog
+
+## 0.1.0 (2026-12-22)
+
+
+### Features
+
+* Phase 1 vertical slice (orchestrator, specialist, cluster-meta, mcp-gateway) ([#25](https://github.com/spudossity/agent-framework/issues/25)) ([ad1721d](https://github.com/spudossity/agent-framework/commit/ad1721d0d3570510a7f043448c53480ddb5e537a))
+* Phase 2 agent-registry, mcp-gateway TokenReview + ToolPolicy, and Temporal Signal approval gate ([#30](https://github.com/spudossity/agent-framework/issues/30)) ([69bae75](https://github.com/spudossity/agent-framework/commit/69bae7552ef27d6074e0f4245ec2a619348a3399))
+* prefix Temporal WorkflowId with agent name and attach Search Attributes ([#31](https://github.com/spudossity/agent-framework/issues/31)) ([b08af09](https://github.com/spudossity/agent-framework/commit/b08af09c7b235364d8c7a7286cb9930e4069f5a1)), refs [#29](https://github.com/spudossity/agent-framework/issues/29)
+* rewrite agent-framework in .NET 10 ([#13](https://github.com/spudossity/agent-framework/issues/13)) ([da542ed](https://github.com/spudossity/agent-framework/commit/da542ed19c33a7e1d9b9547ca8f4b65efd01bdad))
+* wire release-please SemVer releases and ACR SemVer image tagging ([#33](https://github.com/spudossity/agent-framework/issues/33)) ([a1dc695](https://github.com/spudossity/agent-framework/commit/a1dc6957c6df8f4c05b7fecd2c5b82599ea940d3))
+
+
+### Bug Fixes
+
+* **agent-sdk:** tool-call history, safe polling delegation, budget and approval enforcement ([#11](https://github.com/spudossity/agent-framework/issues/11)) ([71b7e74](https://github.com/spudossity/agent-framework/commit/71b7e74752a898df7012745a6cec6b7e93984654)), refs [#7](https://github.com/spudossity/agent-framework/issues/7)
