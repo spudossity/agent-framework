@@ -7,6 +7,7 @@ from agent_sdk.contracts import AgentCard, AgentExtensions
 from agent_sdk.server import create_app
 from conftest import TASK_ID, make_request
 from fakes import FakeBackend
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 CARD = AgentCard(
     name="specialist",
@@ -82,3 +83,19 @@ async def test_unknown_task_and_bad_requests(http: httpx.AsyncClient) -> None:
     assert (await rpc(http, "tasks/subscribe", {}))["error"]["code"] == -32601
     bad = await http.post("/a2a", content=b"{", headers={"content-type": "application/json"})
     assert bad.json()["error"]["code"] == -32700
+
+
+async def test_unknown_method_creates_no_span(
+    http: httpx.AsyncClient, spans: InMemorySpanExporter
+) -> None:
+    for method in ["tasks/subscribe", "x" * 500, None, 7]:
+        body = await rpc(http, method, {})  # type: ignore[arg-type]
+        assert body["error"]["code"] == -32601
+    assert spans.get_finished_spans() == ()
+
+
+async def test_known_method_creates_named_span(
+    http: httpx.AsyncClient, spans: InMemorySpanExporter
+) -> None:
+    await rpc(http, "tasks/get", {"task_id": str(TASK_ID)})
+    assert [s.name for s in spans.get_finished_spans()] == ["a2a tasks/get"]

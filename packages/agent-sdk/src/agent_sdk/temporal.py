@@ -26,7 +26,14 @@ with workflow.unsafe.imports_passed_through():
     from agent_sdk.model import ModelClient
 
 ACTIVITY_TIMEOUT = timedelta(seconds=120)
-RETRY = RetryPolicy(maximum_attempts=3)
+RETRY = RetryPolicy(
+    maximum_attempts=3,
+    non_retryable_error_types=[
+        "ModelNonRetryableError",
+        "ToolNotAllowedError",
+        "UnknownModelAliasError",
+    ],
+)
 
 
 @dataclass
@@ -37,7 +44,6 @@ class ModelActivityInput:
 
 @dataclass
 class ToolActivityInput:
-    agent: str
     call: ToolCall
 
 
@@ -129,7 +135,7 @@ class AgentRunWorkflow:
                 for call in turn.tool_calls:
                     result: ToolResult = await workflow.execute_activity(
                         "InvokeToolActivity",
-                        ToolActivityInput(agent=request.caller_agent, call=call),
+                        ToolActivityInput(call=call),
                         result_type=ToolResult,
                         start_to_close_timeout=ACTIVITY_TIMEOUT,
                         retry_policy=RETRY,

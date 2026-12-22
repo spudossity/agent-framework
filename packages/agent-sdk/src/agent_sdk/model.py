@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 import httpx
 from opentelemetry.trace import SpanKind
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
 from agent_sdk import telemetry as tel
 from agent_sdk.contracts import Delegation, JsonObject, ModelAlias, ModelTurnResult, ToolCall
@@ -20,7 +20,7 @@ _ALIAS_ENV: dict[ModelAlias, str] = {
 
 class ModelConfig(BaseModel):
     endpoint: str
-    api_key: str
+    api_key: SecretStr
     deployments: dict[ModelAlias, str]
     auth_mode: AuthMode = "api-key"
     api_version: str | None = None
@@ -46,6 +46,31 @@ class UnknownModelAliasError(ValueError):
     pass
 
 
+class ModelError(Exception):
+    retryable: bool
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(f"Foundry returned HTTP {status_code}: {message}")
+        self.status_code = status_code
+
+
+class ModelNonRetryableError(ModelError):
+    retryable = False
+
+
+class ModelRetryableError(ModelError):
+    retryable = True
+
+
+def raise_for_model_status(response: httpx.Response) -> None:
+    status = response.status_code
+    if status < 400:
+        return
+    retryable = status in (408, 429) or status >= 500
+    cls = ModelRetryableError if retryable else ModelNonRetryableError
+    raise cls(status, response.reason_phrase)
+
+
 class ModelClient:
     """OpenAI-compatible chat completions client for Microsoft Foundry."""
 
@@ -60,9 +85,10 @@ class ModelClient:
             raise UnknownModelAliasError(f"no deployment configured for alias {alias!r}") from None
 
     def _headers(self) -> dict[str, str]:
+        key = self._config.api_key.get_secret_value()
         if self._config.auth_mode == "bearer":
-            return {"Authorization": f"Bearer {self._config.api_key}"}
-        return {"api-key": self._config.api_key}
+            return {"Authorization": f"Bearer {key}"}
+        return {"api-key": key}
 
     async def complete(
         self,
@@ -90,7 +116,7 @@ class ModelClient:
                 json=body,
                 headers=tel.inject_traceparent(self._headers()),
             )
-            response.raise_for_status()
+            raise_for_model_status(response)
             result = parse_completion(response.json())
             span.set_attribute(tel.GEN_AI_USAGE_INPUT_TOKENS, result.input_tokens)
             span.set_attribute(tel.GEN_AI_USAGE_OUTPUT_TOKENS, result.output_tokens)

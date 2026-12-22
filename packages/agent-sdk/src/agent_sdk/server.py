@@ -21,6 +21,7 @@ INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
 TASK_NOT_FOUND = -32001
+METHODS = frozenset({"tasks/send", "tasks/get", "tasks/cancel"})
 
 type JsonRpcId = str | int | None
 
@@ -164,6 +165,8 @@ def create_app(
         params = body.get("params") or {}
         if not isinstance(params, dict):
             return _error(rpc_id, INVALID_PARAMS, "params must be an object")
+        if not isinstance(method, str) or method not in METHODS:
+            return _error(rpc_id, METHOD_NOT_FOUND, f"unknown method {method!r}")
         with tel.tracer().start_as_current_span(
             f"a2a {method}", context=tel.extract_context(dict(request.headers))
         ) as span:
@@ -179,7 +182,7 @@ def create_app(
                 return await lookup(rpc_id, params, backend.get)
             if method == "tasks/cancel":
                 return await lookup(rpc_id, params, backend.cancel)
-            return _error(rpc_id, METHOD_NOT_FOUND, f"unknown method {method!r}")
+            raise AssertionError(f"unreachable method {method!r}")
 
     return Starlette(
         routes=[

@@ -3,7 +3,14 @@ from typing import Any
 
 import httpx
 import pytest
-from agent_sdk.model import ModelClient, ModelConfig, UnknownModelAliasError
+from agent_sdk.model import (
+    ModelClient,
+    ModelConfig,
+    ModelError,
+    ModelNonRetryableError,
+    ModelRetryableError,
+    UnknownModelAliasError,
+)
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 CONFIG = ModelConfig(
@@ -103,3 +110,30 @@ def test_config_from_env() -> None:
     )
     assert cfg.deployments == {"fast": "a", "cheap": "c"}
     assert cfg.auth_mode == "api-key"
+
+
+@pytest.mark.parametrize(
+    ("status", "error", "retryable"),
+    [
+        (400, ModelNonRetryableError, False),
+        (401, ModelNonRetryableError, False),
+        (404, ModelNonRetryableError, False),
+        (408, ModelRetryableError, True),
+        (429, ModelRetryableError, True),
+        (503, ModelRetryableError, True),
+    ],
+)
+async def test_error_status_maps_to_retry_class(
+    status: int, error: type[ModelError], retryable: bool
+) -> None:
+    client = ModelClient(
+        CONFIG, httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(status)))
+    )
+    with pytest.raises(error) as err:
+        await client.complete("fast", [])
+    assert err.value.status_code == status
+    assert err.value.retryable is retryable
+
+
+def test_api_key_is_secret() -> None:
+    assert "secret" not in repr(CONFIG)

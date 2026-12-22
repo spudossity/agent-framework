@@ -1,3 +1,5 @@
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -28,12 +30,33 @@ class McpClient:
         agent: str,
         http: httpx.AsyncClient | None = None,
         timeout_s: float = 30.0,
+        token_provider: Callable[[], str | None] | None = None,
+        token_path: Path | None = None,
     ) -> None:
         self._servers = servers
         self._policy = policy
         self._agent = agent
         self._http = http or httpx.AsyncClient(timeout=timeout_s)
+        self._token_provider = token_provider
+        self._token_path = token_path
         self._next_id = 0
+
+    def _token(self) -> str | None:
+        if self._token_provider is not None:
+            return self._token_provider() or None
+        if self._token_path is not None:
+            return self._token_path.read_text().strip() or None
+        return None
+
+    def _headers(self) -> dict[str, str]:
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        }
+        token = self._token()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        return headers
 
     def _server_url(self, tool: str) -> str:
         server = tool.split("/", 1)[0]
@@ -47,12 +70,7 @@ class McpClient:
         response = await self._http.post(
             url,
             json={"jsonrpc": "2.0", "id": self._next_id, "method": method, "params": params},
-            headers=tel.inject_traceparent(
-                {
-                    "Accept": "application/json, text/event-stream",
-                    "Content-Type": "application/json",
-                }
-            ),
+            headers=tel.inject_traceparent(self._headers()),
         )
         response.raise_for_status()
         payload: JsonObject = _decode(response)
