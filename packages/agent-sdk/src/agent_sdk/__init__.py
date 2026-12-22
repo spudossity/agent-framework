@@ -3,28 +3,33 @@
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from agent_sdk.mcp import ToolNotAllowedError
+    from agent_sdk.mcp import ToolApprovalRequiredError, ToolNotAllowedError
     from agent_sdk.model import (
         ModelError,
         ModelNonRetryableError,
         ModelRetryableError,
         UnknownModelAliasError,
     )
+    from agent_sdk.temporal import UnknownPeerError
 
 __all__ = [
+    "ToolApprovalRequiredError",
     "ModelError",
     "ModelNonRetryableError",
     "ModelRetryableError",
     "ToolNotAllowedError",
     "UnknownModelAliasError",
+    "UnknownPeerError",
 ]
 
 _EXPORTS = {
+    "ToolApprovalRequiredError": "agent_sdk.mcp",
     "ToolNotAllowedError": "agent_sdk.mcp",
     "ModelError": "agent_sdk.model",
     "ModelNonRetryableError": "agent_sdk.model",
     "ModelRetryableError": "agent_sdk.model",
     "UnknownModelAliasError": "agent_sdk.model",
+    "UnknownPeerError": "agent_sdk.temporal",
 }
 
 

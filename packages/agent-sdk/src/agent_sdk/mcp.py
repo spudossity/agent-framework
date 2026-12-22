@@ -16,6 +16,13 @@ class ToolNotAllowedError(PermissionError):
         self.tool = tool
 
 
+class ToolApprovalRequiredError(PermissionError):
+    def __init__(self, agent: str, tool: str) -> None:
+        super().__init__(f"agent {agent!r} needs approval to call tool {tool!r}")
+        self.agent = agent
+        self.tool = tool
+
+
 class McpError(RuntimeError):
     pass
 
@@ -89,6 +96,8 @@ class McpClient:
     async def call_tool(self, tool: str, arguments: JsonObject) -> ToolResult:
         if not self._policy.is_allowed(self._agent, tool):
             raise ToolNotAllowedError(self._agent, tool)
+        if self._policy.requires_approval(self._agent, tool):
+            raise ToolApprovalRequiredError(self._agent, tool)
         name = tool.split("/", 1)[1] if "/" in tool else tool
         params: dict[str, Any] = {"name": name, "arguments": arguments}
         with tel.tracer().start_as_current_span("mcp.tools/call", kind=SpanKind.CLIENT) as span:

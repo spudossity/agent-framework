@@ -116,12 +116,14 @@ class ToolPolicy(Contract):
 
 
 class ToolCall(Contract):
+    call_id: str
     tool: str
     arguments: JsonObject = Field(default_factory=dict)
 
 
 class Delegation(Contract):
-    agent_url: str
+    call_id: str
+    peer: str
     request: AgentTaskRequest
 
 

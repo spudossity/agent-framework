@@ -97,11 +97,14 @@ class ModelClient:
         *,
         tools: Sequence[JsonObject] | None = None,
         agent_name: str | None = None,
+        max_completion_tokens: int | None = None,
     ) -> ModelTurnResult:
         deployment = self.resolve(alias)
         body: dict[str, Any] = {"model": deployment, "messages": list(messages)}
         if tools:
             body["tools"] = list(tools)
+        if max_completion_tokens is not None:
+            body["max_completion_tokens"] = max_completion_tokens
         params = {"api-version": self._config.api_version} if self._config.api_version else None
         url = self._config.endpoint.rstrip("/") + "/chat/completions"
         with tel.tracer().start_as_current_span("chat", kind=SpanKind.CLIENT) as span:
@@ -134,9 +137,9 @@ def parse_completion(payload: JsonObject) -> ModelTurnResult:
         fn = raw["function"]
         args = json.loads(fn.get("arguments") or "{}")
         if fn["name"] == "delegate_agent":
-            delegations.append(Delegation.model_validate(args))
+            delegations.append(Delegation.model_validate({**args, "call_id": raw["id"]}))
         else:
-            tool_calls.append(ToolCall(tool=fn["name"], arguments=args))
+            tool_calls.append(ToolCall(call_id=raw["id"], tool=fn["name"], arguments=args))
     usage: JsonObject = payload.get("usage") or {}
     text = message.get("content")
     return ModelTurnResult(

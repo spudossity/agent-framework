@@ -38,7 +38,9 @@ async def run_with_statuses(statuses: list[int]) -> tuple[AgentTaskResult, int]:
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     mcp = McpClient({"search": "http://search.svc/mcp"}, POLICY, "orchestrator", http)
-    acts = AgentActivities(ModelClient(CONFIG, http), mcp, A2AClient(http), "orchestrator")
+    acts = AgentActivities(
+        ModelClient(CONFIG, http), mcp, A2AClient(http), "orchestrator", policy=POLICY
+    )
     request: AgentTaskRequest = make_request(task_id=uuid4())
     queue = f"q-{uuid4()}"
     async with (
