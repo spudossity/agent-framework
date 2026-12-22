@@ -61,6 +61,24 @@ public sealed class TemporalTaskBackend : ITaskBackend
         switch (description.Status)
         {
             case WorkflowExecutionStatus.Running:
+                try
+                {
+                    var state = await handle.QueryAsync(
+                        wf => wf.GetState(),
+                        new WorkflowQueryOptions { Rpc = new RpcOptions { CancellationToken = cancellationToken } });
+                    if (state.Status == Contracts.TaskStatus.WaitingApproval)
+                    {
+                        return new AgentTaskResult
+                        {
+                            TaskId = taskId,
+                            Status = Contracts.TaskStatus.WaitingApproval,
+                            PendingApproval = state.PendingApproval,
+                        };
+                    }
+                }
+                catch (Exception ex) when (ex is RpcException or TemporalException)
+                {
+                }
                 return AgentTaskResult.Running(taskId);
             case WorkflowExecutionStatus.Completed:
                 return await handle.GetResultAsync();
@@ -96,7 +114,7 @@ public sealed class TemporalTaskBackend : ITaskBackend
         {
             return null;
         }
-        if (current.Status == Contracts.TaskStatus.Running)
+        if (current.Status is Contracts.TaskStatus.Running or Contracts.TaskStatus.WaitingApproval)
         {
             await Handle(taskId).CancelAsync();
         }

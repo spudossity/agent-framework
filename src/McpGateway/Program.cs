@@ -1,3 +1,4 @@
+using AgentSdk.Contracts;
 using AgentSdk.Observability;
 using McpGateway;
 using McpGateway.Security;
@@ -11,11 +12,17 @@ builder.Services.AddSingleton(sp => new SsrfGuard(
     sp.GetRequiredService<GatewaySecurityOptions>().AllowInsecureLoopbackForTesting));
 builder.Services.AddSingleton(_ => new CredentialMap(Environment.GetEnvironmentVariable(CredentialMap.EnvironmentVariable)));
 builder.Services.AddSingleton<GatewayFetcher>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton(ToolPolicyLoader.LoadFromFile(Environment.GetEnvironmentVariable("TOOL_POLICY_PATH") ?? ""));
+builder.Services.AddSingleton<ITokenReviewer>(sp => KubernetesTokenReviewer.CreateInCluster(sp.GetRequiredService<TimeProvider>()));
+builder.Services.AddSingleton<ToolPolicyEnforcer>();
 builder.Services.AddMcpServer()
     .WithHttpTransport(options => options.Stateless = true)
     .WithTools<GatewayTools>();
 
 var app = builder.Build();
+app.UseMiddleware<TokenReviewAuthMiddleware>();
+app.UseMiddleware<ToolPolicyMiddleware>();
 app.MapGet("/healthz", () => Results.Json(new { status = "ok" }));
 app.MapGet("/readyz", () => Results.Json(new { status = "ready" }));
 app.MapMcp("/mcp");

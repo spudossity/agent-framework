@@ -69,11 +69,18 @@ public class VerticalSliceTests
         await using var clusterMeta = new ServiceHost<ClusterMetaHost::Program>();
         var clusterMetaAddress = clusterMeta.StartAndGetAddress();
 
+        var policyPath = Path.Combine(Path.GetTempPath(), $"tool-policy-{Guid.NewGuid():N}.json");
+        await File.WriteAllTextAsync(policyPath, """{"agents":{"system:serviceaccount:specialist-dev:specialist":{"allow_tools":["mcp-gateway/http_get"],"require_approval":[]}}}""");
+        var tokenPath = Path.Combine(Path.GetTempPath(), $"mcp-token-{Guid.NewGuid():N}");
+        await File.WriteAllTextAsync(tokenPath, "specialist-projected-token");
+        Environment.SetEnvironmentVariable("TOOL_POLICY_PATH", policyPath);
         await using var gateway = new ServiceHost<McpGatewayHost::Program>(builder =>
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<McpGatewayHost::GatewaySecurityOptions>();
                 services.AddSingleton(new McpGatewayHost::GatewaySecurityOptions { AllowInsecureLoopbackForTesting = true });
+                services.RemoveAll<McpGatewayHost::McpGateway.Security.ITokenReviewer>();
+                services.AddSingleton<McpGatewayHost::McpGateway.Security.ITokenReviewer>(new SliceTokenReviewer());
             }));
         var gatewayAddress = gateway.StartAndGetAddress();
 
@@ -90,6 +97,7 @@ public class VerticalSliceTests
         Environment.SetEnvironmentVariable("TEMPORAL_ADDRESS", target);
         Environment.SetEnvironmentVariable("CLUSTER_META_URL", clusterMetaAddress.ToString());
         Environment.SetEnvironmentVariable("MCP_GATEWAY_URL", gatewayAddress.ToString());
+        Environment.SetEnvironmentVariable("MCP_TOKEN_PATH", tokenPath);
         var specialistAddress = specialist.StartAndGetAddress();
 
         Environment.SetEnvironmentVariable("SPECIALIST_URL", specialistAddress.ToString());
@@ -156,4 +164,13 @@ public class VerticalSliceTests
         SessionId = sessionId,
         UserId = userId,
     };
+}
+
+internal sealed class SliceTokenReviewer : McpGatewayHost::McpGateway.Security.ITokenReviewer
+{
+    public Task<McpGatewayHost::McpGateway.Security.TokenReviewResult> ReviewAsync(string bearerToken, CancellationToken cancellationToken) =>
+        Task.FromResult(bearerToken == "specialist-projected-token"
+            ? new McpGatewayHost::McpGateway.Security.TokenReviewResult(
+                McpGatewayHost::McpGateway.Security.CallerIdentity.TryParse("system:serviceaccount:specialist-dev:specialist"))
+            : McpGatewayHost::McpGateway.Security.TokenReviewResult.Unauthenticated);
 }

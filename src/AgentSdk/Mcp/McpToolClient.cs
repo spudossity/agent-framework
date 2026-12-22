@@ -13,6 +13,9 @@ namespace AgentSdk.Mcp;
 public interface IMcpToolClient
 {
     Task<ToolResult> CallToolAsync(string tool, JsonElement arguments, CancellationToken cancellationToken = default);
+
+    Task<ToolResult> CallToolAsync(string tool, JsonElement arguments, bool approved, CancellationToken cancellationToken = default) =>
+        CallToolAsync(tool, arguments, cancellationToken);
 }
 
 public sealed class McpToolClient : IMcpToolClient, IAsyncDisposable
@@ -40,13 +43,16 @@ public sealed class McpToolClient : IMcpToolClient, IAsyncDisposable
         return [.. tools.Select(t => t.ProtocolTool).Where(t => _policy.IsAllowed(_agent, $"{server}/{t.Name}"))];
     }
 
-    public async Task<ToolResult> CallToolAsync(string tool, JsonElement arguments, CancellationToken cancellationToken = default)
+    public Task<ToolResult> CallToolAsync(string tool, JsonElement arguments, CancellationToken cancellationToken = default) =>
+        CallToolAsync(tool, arguments, approved: false, cancellationToken);
+
+    public async Task<ToolResult> CallToolAsync(string tool, JsonElement arguments, bool approved, CancellationToken cancellationToken = default)
     {
         if (!_policy.IsAllowed(_agent, tool))
         {
             throw new ToolNotAllowedException(_agent, tool);
         }
-        if (_policy.RequiresApproval(_agent, tool))
+        if (!approved && _policy.RequiresApproval(_agent, tool))
         {
             throw new ToolApprovalRequiredException(_agent, tool);
         }

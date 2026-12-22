@@ -53,7 +53,7 @@ public sealed class AgentActivities
 
     [Activity("InvokeToolActivity")]
     public Task<ToolResult> InvokeToolAsync(ToolActivityInput input) =>
-        _mcp.CallToolAsync(input.Call.Tool, input.Call.Arguments, ActivityCancellationToken);
+        _mcp.CallToolAsync(input.Call.Tool, input.Call.Arguments, input.Approved, ActivityCancellationToken);
 
     [Activity("DelegateAgentActivity")]
     public async Task<AgentTaskResult> DelegateAgentAsync(DelegateActivityInput input)
@@ -63,7 +63,7 @@ public sealed class AgentActivities
         {
             throw new ToolNotAllowedException(_agentName, tool);
         }
-        if (_policy.RequiresApproval(_agentName, tool))
+        if (!input.Approved && _policy.RequiresApproval(_agentName, tool))
         {
             throw new ToolApprovalRequiredException(_agentName, tool);
         }
@@ -95,7 +95,8 @@ public sealed class AgentActivities
             Budget = new TaskBudget(
                 Math.Min(budget.MaxTokens, input.RemainingTokens),
                 Math.Min(budget.MaxTurns, input.RemainingTurns),
-                deadline),
+                deadline,
+                budget.ApprovalTimeoutMs),
             SessionId = null,
             UserId = null,
         };
@@ -147,6 +148,19 @@ public sealed class AgentActivities
                 Messages = input.Messages,
             },
             ActivityCancellationToken);
+
+    [Activity("AuditApprovalActivity")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Temporal activity registered on the activities instance")]
+    public Task AuditApprovalAsync(ApprovalAuditInput input)
+    {
+        using var span = Observability.Telemetry.Source.StartActivity("agent.tool_approval");
+        span?.SetTag(Observability.Telemetry.ApprovalRequired, true);
+        span?.SetTag(Observability.Telemetry.ApprovalDecision, input.Decision);
+        span?.SetTag(Observability.Telemetry.ApprovalCallId, input.CallId);
+        span?.SetTag(Observability.Telemetry.ApprovalApprover, input.Approver);
+        span?.SetTag(Observability.Telemetry.McpToolName, input.Tool);
+        return Task.CompletedTask;
+    }
 
     private ISessionStore SessionStore => _sessionStore ?? throw new SessionStoreNotConfiguredException();
 
