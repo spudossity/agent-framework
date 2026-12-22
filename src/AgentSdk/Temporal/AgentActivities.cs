@@ -1,0 +1,124 @@
+using AgentSdk.A2A;
+using AgentSdk.Contracts;
+using AgentSdk.Mcp;
+using AgentSdk.Model;
+using Temporalio.Activities;
+using Temporalio.Exceptions;
+
+namespace AgentSdk.Temporal;
+
+public sealed class AgentActivities
+{
+    private readonly IModelClient _model;
+    private readonly IMcpToolClient _mcp;
+    private readonly IA2AClient _a2a;
+    private readonly string _agentName;
+    private readonly ToolPolicy _policy;
+    private readonly IReadOnlyDictionary<string, Uri> _peers;
+    private readonly TimeSpan _pollInterval;
+
+    public AgentActivities(
+        IModelClient model,
+        IMcpToolClient mcp,
+        IA2AClient a2a,
+        string agentName,
+        ToolPolicy policy,
+        IReadOnlyDictionary<string, Uri>? peers = null,
+        TimeSpan? pollInterval = null)
+    {
+        _model = model;
+        _mcp = mcp;
+        _a2a = a2a;
+        _agentName = agentName;
+        _policy = policy;
+        _peers = peers ?? new Dictionary<string, Uri>();
+        _pollInterval = pollInterval ?? TimeSpan.FromSeconds(1);
+    }
+
+    [Activity("InvokeModelActivity")]
+    public Task<ModelTurnResult> InvokeModelAsync(ModelActivityInput input) =>
+        _model.CompleteAsync(
+            input.Request.Model,
+            input.Messages,
+            agentName: _agentName,
+            maxCompletionTokens: input.MaxCompletionTokens,
+            cancellationToken: ActivityCancellationToken);
+
+    [Activity("InvokeToolActivity")]
+    public Task<ToolResult> InvokeToolAsync(ToolActivityInput input) =>
+        _mcp.CallToolAsync(input.Call.Tool, input.Call.Arguments, ActivityCancellationToken);
+
+    [Activity("DelegateAgentActivity")]
+    public async Task<AgentTaskResult> DelegateAgentAsync(DelegateActivityInput input)
+    {
+        const string tool = AgentRunWorkflow.DelegateTool;
+        if (!_policy.IsAllowed(_agentName, tool))
+        {
+            throw new ToolNotAllowedException(_agentName, tool);
+        }
+        if (_policy.RequiresApproval(_agentName, tool))
+        {
+            throw new ToolApprovalRequiredException(_agentName, tool);
+        }
+
+        var peer = input.Delegation.Peer;
+        if (!_peers.TryGetValue(peer, out var url))
+        {
+            throw new UnknownPeerException(peer);
+        }
+        if (input.RemainingTokens < 1 || input.RemainingTurns < 1)
+        {
+            throw new ApplicationFailureException(
+                "parent budget exhausted before delegation",
+                errorType: nameof(DelegationBudgetExhaustedException),
+                nonRetryable: true);
+        }
+
+        var child = input.Delegation.Request;
+        var budget = child.Budget;
+        var deadline = budget.DeadlineMs;
+        if (input.ParentDeadlineMs is { } parentDeadline)
+        {
+            deadline = deadline is { } d ? Math.Min(d, parentDeadline) : parentDeadline;
+        }
+        child = child with
+        {
+            ParentTaskId = input.ParentTaskId,
+            CallerAgent = _agentName,
+            Budget = new TaskBudget(
+                Math.Min(budget.MaxTokens, input.RemainingTokens),
+                Math.Min(budget.MaxTurns, input.RemainingTurns),
+                deadline),
+        };
+
+        var ct = ActivityCancellationToken;
+        try
+        {
+            var result = await _a2a.SendTaskAsync(url, child, ct);
+            while (!result.IsTerminal)
+            {
+                if (ActivityExecutionContext.HasCurrent)
+                {
+                    ActivityExecutionContext.Current.Heartbeat(result.Status.ToString());
+                }
+                await Task.Delay(_pollInterval > TimeSpan.Zero ? _pollInterval : TimeSpan.FromMilliseconds(1), ct);
+                result = await _a2a.GetTaskAsync(url, child.TaskId, ct);
+            }
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                await _a2a.CancelTaskAsync(url, child.TaskId, CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or A2AException)
+            {
+            }
+            throw;
+        }
+    }
+
+    private static CancellationToken ActivityCancellationToken =>
+        ActivityExecutionContext.HasCurrent ? ActivityExecutionContext.Current.CancellationToken : CancellationToken.None;
+}
