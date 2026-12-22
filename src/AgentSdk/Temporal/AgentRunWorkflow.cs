@@ -64,16 +64,25 @@ public sealed class AgentRunWorkflow
     [WorkflowSignal("ApproveToolCall")]
     public Task ApproveToolCallAsync(string callId, string? approver = null)
     {
-        _decisions.TryAdd(callId, new ApprovalDecision(callId, true, approver));
+        if (AcceptsDecision(callId))
+        {
+            _decisions.TryAdd(callId, new ApprovalDecision(callId, true, approver));
+        }
         return Task.CompletedTask;
     }
 
     [WorkflowSignal("RejectToolCall")]
     public Task RejectToolCallAsync(string callId, string? approver = null, string? reason = null)
     {
-        _decisions.TryAdd(callId, new ApprovalDecision(callId, false, approver, reason));
+        if (AcceptsDecision(callId))
+        {
+            _decisions.TryAdd(callId, new ApprovalDecision(callId, false, approver, reason));
+        }
         return Task.CompletedTask;
     }
+
+    private bool AcceptsDecision(string? callId) =>
+        !string.IsNullOrEmpty(callId) && _pendingApproval?.CallId == callId;
 
     [WorkflowQuery("GetState")]
     public WorkflowState GetState() => new(_status, _pendingApproval);
@@ -94,6 +103,7 @@ public sealed class AgentRunWorkflow
 
         AgentTaskResult Done(TaskStatus status, JsonElement? output = null, TaskError? error = null)
         {
+            _status = status;
             var elapsed = (int)Math.Max((Workflow.UtcNow - started).TotalMilliseconds, 0);
             return new AgentTaskResult
             {
@@ -258,6 +268,7 @@ public sealed class AgentRunWorkflow
 
             var signaled = await Workflow.WaitConditionAsync(() => _decisions.ContainsKey(callId), timeout);
             _pendingApproval = null;
+            _status = TaskStatus.Running;
             var decision = signaled ? _decisions[callId] : null;
             _decisions.Remove(callId);
 
@@ -275,7 +286,6 @@ public sealed class AgentRunWorkflow
             {
                 throw new ApprovalDeniedException(new TaskError("approval_rejected", decision.Reason ?? $"approval for '{tool}' rejected"));
             }
-            _status = TaskStatus.Running;
             return await invoke(true);
         }
     }

@@ -1,9 +1,10 @@
-using System.Collections.Concurrent;
 using System.Net.Http.Headers;
+using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace McpGateway.Security;
 
@@ -19,7 +20,9 @@ public sealed class KubernetesTokenReviewer : ITokenReviewer, IDisposable
     private readonly string _tokenPath;
     private readonly string _audience;
     private readonly TimeProvider _timeProvider;
-    private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.Ordinal);
+    private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = CacheSizeLimit });
+
+    public const int CacheSizeLimit = 1024;
 
     public KubernetesTokenReviewer(Uri apiBase, string tokenPath, string audience, HttpMessageHandler handler, TimeProvider timeProvider)
     {
@@ -41,9 +44,9 @@ public sealed class KubernetesTokenReviewer : ITokenReviewer, IDisposable
         {
             var roots = new X509Certificate2Collection();
             roots.ImportFromPemFile(caPath);
-            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, sslPolicyErrors) =>
             {
-                if (certificate is null)
+                if (certificate is null || HasNameError(sslPolicyErrors))
                 {
                     return false;
                 }
@@ -56,7 +59,7 @@ public sealed class KubernetesTokenReviewer : ITokenReviewer, IDisposable
             };
         }
         return new KubernetesTokenReviewer(
-            new Uri($"https://{host}:{port}"),
+            new Uri($"https://{Bracket(host)}:{port}"),
             Path.Combine(ServiceAccountDirectory, "token"),
             audience,
             handler,
@@ -67,19 +70,19 @@ public sealed class KubernetesTokenReviewer : ITokenReviewer, IDisposable
     {
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(bearerToken)));
         var now = _timeProvider.GetUtcNow();
-        if (_cache.TryGetValue(key, out var cached))
+        if (_cache.TryGetValue(key, out CacheEntry? cached) && cached is not null)
         {
             if (cached.ExpiresAtUtc > now)
             {
                 return cached.Result;
             }
-            _cache.TryRemove(new KeyValuePair<string, CacheEntry>(key, cached));
+            _cache.Remove(key);
         }
 
         var result = await ReviewUncachedAsync(bearerToken, cancellationToken);
         if (result.Authenticated)
         {
-            _cache[key] = new CacheEntry(result, now + CacheTtl);
+            _cache.Set(key, new CacheEntry(result, now + CacheTtl), new MemoryCacheEntryOptions { Size = 1 });
         }
         return result;
     }
@@ -117,7 +120,7 @@ public sealed class KubernetesTokenReviewer : ITokenReviewer, IDisposable
             }
             if (status.TryGetProperty("audiences", out var audiences)
                 && audiences.ValueKind == JsonValueKind.Array
-                && !audiences.EnumerateArray().Any(a => a.GetString() == _audience))
+                && !audiences.EnumerateArray().Any(a => a.ValueKind == JsonValueKind.String && a.GetString() == _audience))
             {
                 return TokenReviewResult.Unauthenticated;
             }
@@ -135,7 +138,19 @@ public sealed class KubernetesTokenReviewer : ITokenReviewer, IDisposable
         }
     }
 
-    public void Dispose() => _http.Dispose();
+    internal static string Bracket(string host) =>
+        host.Contains(':', StringComparison.Ordinal) && !host.StartsWith('[') ? '[' + host + ']' : host;
+
+    internal static bool HasNameError(SslPolicyErrors sslPolicyErrors) =>
+        (sslPolicyErrors & (SslPolicyErrors.RemoteCertificateNameMismatch | SslPolicyErrors.RemoteCertificateNotAvailable)) != 0;
+
+    public void Dispose()
+    {
+        _http.Dispose();
+        _cache.Dispose();
+    }
+
+    internal int CachedTokenCount => _cache.Count;
 
     private sealed record CacheEntry(TokenReviewResult Result, DateTimeOffset ExpiresAtUtc);
 }

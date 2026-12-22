@@ -8,7 +8,7 @@ builder.Services.AddAgentTelemetry("agent-registry");
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(options);
 builder.Services.AddSingleton<IKubernetesServiceWatcher>(_ => KubernetesServiceWatcher.CreateInCluster());
-builder.Services.AddSingleton<IAgentCardFetcher>(_ => new AgentCardFetcher(new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })
+builder.Services.AddSingleton<IAgentCardFetcher>(_ => new AgentCardFetcher(new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2) })
 {
     Timeout = Timeout.InfiniteTimeSpan,
 }));

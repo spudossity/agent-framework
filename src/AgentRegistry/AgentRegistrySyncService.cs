@@ -54,6 +54,7 @@ public sealed partial class AgentRegistrySyncService(
     {
         var backoff = TimeSpan.FromSeconds(1);
         var relist = true;
+        var nextPollAt = timeProvider.GetUtcNow() + options.PollInterval;
         while (!stoppingToken.IsCancellationRequested)
         {
             if (relist)
@@ -62,6 +63,7 @@ public sealed partial class AgentRegistrySyncService(
                 {
                     await SyncAsync(stoppingToken);
                     backoff = TimeSpan.FromSeconds(1);
+                    nextPollAt = timeProvider.GetUtcNow() + options.PollInterval;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
@@ -73,7 +75,13 @@ public sealed partial class AgentRegistrySyncService(
             }
 
             relist = false;
-            using var timer = new CancellationTokenSource(options.PollInterval, timeProvider);
+            var remaining = nextPollAt - timeProvider.GetUtcNow();
+            if (remaining <= TimeSpan.Zero)
+            {
+                relist = true;
+                continue;
+            }
+            using var timer = new CancellationTokenSource(remaining, timeProvider);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, timer.Token);
             try
             {
@@ -82,7 +90,7 @@ public sealed partial class AgentRegistrySyncService(
                 {
                 }
                 await DrainEventsAsync(stoppingToken);
-                relist = _relistRequested;
+                relist = _relistRequested || timeProvider.GetUtcNow() >= nextPollAt;
             }
             catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
             {
@@ -119,12 +127,39 @@ public sealed partial class AgentRegistrySyncService(
         }
         await Task.WhenAll(_tracked.Values.Select(t => RefreshAsync(t, cancellationToken)));
         store.MarkInitialSyncComplete();
-        _resourceVersion = list.ResourceVersion;
+        AdvanceResourceVersion(list.ResourceVersion);
+        if (string.IsNullOrEmpty(Volatile.Read(ref _resourceVersion)))
+        {
+            Volatile.Write(ref _resourceVersion, list.ResourceVersion);
+        }
         _relistRequested = false;
+        Interlocked.Increment(ref _syncGeneration);
     }
 
     private string _resourceVersion = "";
     private volatile bool _relistRequested;
+    private long _syncGeneration;
+
+    private void AdvanceResourceVersion(string candidate)
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _resourceVersion);
+            if (string.IsNullOrEmpty(candidate) || IsOlder(candidate, current) || candidate == current)
+            {
+                return;
+            }
+            if (!ulong.TryParse(candidate, NumberStyles.None, CultureInfo.InvariantCulture, out _)
+                && !string.IsNullOrEmpty(current))
+            {
+                return;
+            }
+            if (Interlocked.CompareExchange(ref _resourceVersion, candidate, current) == current)
+            {
+                return;
+            }
+        }
+    }
 
     private async Task DrainEventsAsync(CancellationToken cancellationToken)
     {
@@ -140,6 +175,7 @@ public sealed partial class AgentRegistrySyncService(
             {
                 continue;
             }
+            AdvanceResourceVersion(service.ResourceVersion);
             if (evt.Type == ServiceWatchEventType.Deleted)
             {
                 _tracked.Remove(service.Key);
@@ -212,25 +248,47 @@ public sealed partial class AgentRegistrySyncService(
                 await DelayAsync(TimeSpan.FromMilliseconds(200), stoppingToken);
                 continue;
             }
+            var generation = Interlocked.Read(ref _syncGeneration);
+            var restartAfterRelist = false;
             try
             {
-                await foreach (var evt in watcher.WatchAsync(options.LabelSelector, _resourceVersion, stoppingToken))
+                await foreach (var evt in watcher.WatchAsync(options.LabelSelector, Volatile.Read(ref _resourceVersion), stoppingToken))
                 {
                     await _events.Writer.WriteAsync(evt, stoppingToken);
                     _changes.Release();
                     if (evt.Type == ServiceWatchEventType.Gone)
                     {
+                        restartAfterRelist = true;
                         break;
                     }
                 }
-                backoff = TimeSpan.FromSeconds(1);
+                restartAfterRelist = true;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 LogSyncFailed(logger, ex);
-                await DelayAsync(backoff, stoppingToken);
-                backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 30));
             }
+
+            if (restartAfterRelist && !stoppingToken.IsCancellationRequested)
+            {
+                _relistRequested = true;
+                _changes.Release();
+                await WaitForSyncAsync(generation, stoppingToken);
+            }
+            await DelayAsync(backoff, stoppingToken);
+            backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 30));
+            if (Interlocked.Read(ref _syncGeneration) != generation)
+            {
+                backoff = TimeSpan.FromSeconds(1);
+            }
+        }
+    }
+
+    private async Task WaitForSyncAsync(long generation, CancellationToken stoppingToken)
+    {
+        while (Interlocked.Read(ref _syncGeneration) == generation && !stoppingToken.IsCancellationRequested)
+        {
+            await DelayAsync(TimeSpan.FromMilliseconds(100), stoppingToken);
         }
     }
 

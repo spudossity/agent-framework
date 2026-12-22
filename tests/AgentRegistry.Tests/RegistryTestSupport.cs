@@ -94,6 +94,10 @@ internal sealed class FakeWatcher : IKubernetesServiceWatcher
 
     public bool BlockList { get; set; }
 
+    public bool GoneOnWatch { get; set; }
+
+    public List<string> WatchVersions { get; } = [];
+
     public Task<ServiceList> ListAsync(string labelSelector, CancellationToken cancellationToken)
     {
         Lists++;
@@ -114,6 +118,15 @@ internal sealed class FakeWatcher : IKubernetesServiceWatcher
         string resourceVersion,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        lock (WatchVersions)
+        {
+            WatchVersions.Add(resourceVersion);
+        }
+        if (GoneOnWatch)
+        {
+            yield return new ServiceWatchEvent(ServiceWatchEventType.Gone, null);
+            yield break;
+        }
         await foreach (var evt in _events.Reader.ReadAllAsync(cancellationToken))
         {
             yield return evt;

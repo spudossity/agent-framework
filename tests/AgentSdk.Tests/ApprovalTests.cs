@@ -10,7 +10,7 @@ using TaskStatus = AgentSdk.Contracts.TaskStatus;
 
 namespace AgentSdk.Tests;
 
-internal sealed class ApprovalTools
+internal class ApprovalTools
 {
     public List<ToolActivityInput> ToolInputs { get; } = [];
 
@@ -52,7 +52,7 @@ internal sealed class ApprovalTools
     }
 
     [Activity("AuditApprovalActivity")]
-    public Task AuditApprovalAsync(ApprovalAuditInput input)
+    public virtual Task AuditApprovalAsync(ApprovalAuditInput input)
     {
         Audits.Add(input);
         using var span = Observability.Telemetry.Source.StartActivity("agent.tool_approval");
