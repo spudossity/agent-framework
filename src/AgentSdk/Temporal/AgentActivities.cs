@@ -2,6 +2,7 @@ using AgentSdk.A2A;
 using AgentSdk.Contracts;
 using AgentSdk.Mcp;
 using AgentSdk.Model;
+using AgentSdk.Sessions;
 using Temporalio.Activities;
 using Temporalio.Exceptions;
 
@@ -16,6 +17,8 @@ public sealed class AgentActivities
     private readonly ToolPolicy _policy;
     private readonly IReadOnlyDictionary<string, Uri> _peers;
     private readonly TimeSpan _pollInterval;
+    private readonly ISessionStore? _sessionStore;
+    private readonly SessionStoreOptions _sessionOptions;
 
     public AgentActivities(
         IModelClient model,
@@ -24,7 +27,9 @@ public sealed class AgentActivities
         string agentName,
         ToolPolicy policy,
         IReadOnlyDictionary<string, Uri>? peers = null,
-        TimeSpan? pollInterval = null)
+        TimeSpan? pollInterval = null,
+        ISessionStore? sessionStore = null,
+        SessionStoreOptions? sessionOptions = null)
     {
         _model = model;
         _mcp = mcp;
@@ -33,6 +38,8 @@ public sealed class AgentActivities
         _policy = policy;
         _peers = peers ?? new Dictionary<string, Uri>();
         _pollInterval = pollInterval ?? TimeSpan.FromSeconds(1);
+        _sessionStore = sessionStore;
+        _sessionOptions = sessionOptions ?? new SessionStoreOptions();
     }
 
     [Activity("InvokeModelActivity")]
@@ -89,6 +96,8 @@ public sealed class AgentActivities
                 Math.Min(budget.MaxTokens, input.RemainingTokens),
                 Math.Min(budget.MaxTurns, input.RemainingTurns),
                 deadline),
+            SessionId = null,
+            UserId = null,
         };
 
         var ct = ActivityCancellationToken;
@@ -118,6 +127,28 @@ public sealed class AgentActivities
             throw;
         }
     }
+
+    [Activity("LoadSessionActivity")]
+    public Task<SessionSnapshot> LoadSessionAsync(LoadSessionActivityInput input) =>
+        SessionStore.LoadAsync(
+            new SessionKey(_agentName, input.UserId, input.SessionId),
+            _sessionOptions.MaxLoadedMessages,
+            _sessionOptions.MaxLoadedBytes,
+            ActivityCancellationToken);
+
+    [Activity("AppendSessionActivity")]
+    public Task<SessionAppendResult> AppendSessionAsync(AppendSessionActivityInput input) =>
+        SessionStore.AppendAsync(
+            new SessionAppendRequest
+            {
+                Key = new SessionKey(_agentName, input.UserId, input.SessionId),
+                ExpectedVersion = input.ExpectedVersion,
+                IdempotencyKey = input.IdempotencyKey,
+                Messages = input.Messages,
+            },
+            ActivityCancellationToken);
+
+    private ISessionStore SessionStore => _sessionStore ?? throw new SessionStoreNotConfiguredException();
 
     private static CancellationToken ActivityCancellationToken =>
         ActivityExecutionContext.HasCurrent ? ActivityExecutionContext.Current.CancellationToken : CancellationToken.None;
