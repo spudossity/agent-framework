@@ -19,6 +19,11 @@ public static class Telemetry
     public const string AgentName = "agent.name";
     public const string McpToolName = "mcp.tool.name";
     public const string TemporalWorkflowId = "temporal.workflow.id";
+    public const string ApprovalRequired = "agent.approval.required";
+    public const string ApprovalDecision = "agent.approval.decision";
+    public const string ApprovalCallId = "agent.approval.call_id";
+    public const string ApprovalApprover = "agent.approval.approver";
+    public const string K8sNamespaceName = "k8s.namespace.name";
 
     public static ActivitySource Source { get; } = new(SourceName);
 

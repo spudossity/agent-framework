@@ -53,7 +53,7 @@ public sealed record AgentCard
 
 public sealed record TaskBudget
 {
-    public TaskBudget(int maxTokens, int maxTurns, int? deadlineMs = null)
+    public TaskBudget(int maxTokens, int maxTurns, int? deadlineMs = null, int? approvalTimeoutMs = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxTokens, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxTurns, 1);
@@ -61,15 +61,32 @@ public sealed record TaskBudget
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(deadline, 1);
         }
+        if (approvalTimeoutMs is { } approvalTimeout)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(approvalTimeout, 1);
+        }
         MaxTokens = maxTokens;
         MaxTurns = maxTurns;
         DeadlineMs = deadlineMs;
+        ApprovalTimeoutMs = approvalTimeoutMs;
     }
 
     public int MaxTokens { get; }
     public int MaxTurns { get; }
     public int? DeadlineMs { get; }
+    public int? ApprovalTimeoutMs { get; }
 }
+
+public sealed record PendingApproval(
+    string CallId,
+    string Tool,
+    JsonElement Arguments,
+    DateTimeOffset RequestedAtUtc,
+    DateTimeOffset ExpiresAtUtc);
+
+public sealed record ApprovalDecision(string CallId, bool Approved, string? Approver = null, string? Reason = null);
+
+public sealed record WorkflowState(TaskStatus Status, PendingApproval? PendingApproval);
 
 public sealed record TaskUsage
 {
@@ -124,6 +141,9 @@ public sealed record AgentTaskResult
     public JsonElement? Output { get; init; }
     public TaskError? Error { get; init; }
     public TaskUsage Usage { get; init; } = new();
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PendingApproval? PendingApproval { get; init; }
 
     [JsonIgnore]
     public bool IsTerminal => Status is TaskStatus.Completed or TaskStatus.Failed or TaskStatus.Canceled;
