@@ -7,8 +7,19 @@ public sealed class SsrfGuard
 {
     private readonly string[] _allowedHosts;
 
+    private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolve;
+
     public SsrfGuard(string? allowedHosts, bool allowInsecureLoopbackForTesting = false)
+        : this(allowedHosts, allowInsecureLoopbackForTesting, Dns.GetHostAddressesAsync)
     {
+    }
+
+    internal SsrfGuard(
+        string? allowedHosts,
+        bool allowInsecureLoopbackForTesting,
+        Func<string, CancellationToken, Task<IPAddress[]>> resolve)
+    {
+        _resolve = resolve;
         _allowedHosts = [.. (allowedHosts ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(h => h.ToLowerInvariant())];
         AllowInsecureLoopbackForTesting = allowInsecureLoopbackForTesting;
     }
@@ -62,7 +73,7 @@ public sealed class SsrfGuard
         var host = context.DnsEndPoint.Host;
         var addresses = IPAddress.TryParse(host, out var literal)
             ? [literal]
-            : await Dns.GetHostAddressesAsync(host, cancellationToken);
+            : await _resolve(host, cancellationToken);
         if (addresses.Length == 0)
         {
             throw new SsrfBlockedException($"host '{host}' did not resolve");
@@ -75,17 +86,27 @@ public sealed class SsrfGuard
             }
         }
 
-        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        try
+        Exception? lastError = null;
+        foreach (var address in addresses)
         {
-            await socket.ConnectAsync(addresses[0], context.DnsEndPoint.Port, cancellationToken);
-            return new NetworkStream(socket, ownsSocket: true);
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(address, context.DnsEndPoint.Port, cancellationToken);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                socket.Dispose();
+                lastError = ex;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
         }
-        catch
-        {
-            socket.Dispose();
-            throw;
-        }
+        throw lastError!;
     }
 
     public static bool IsBlocked(IPAddress address)
@@ -97,7 +118,8 @@ public sealed class SsrfGuard
         if (address.AddressFamily == AddressFamily.InterNetworkV6)
         {
             var b = address.GetAddressBytes();
-            return address.Equals(IPAddress.IPv6Loopback)
+            return IsNat64(b)
+                || address.Equals(IPAddress.IPv6Loopback)
                 || address.Equals(IPAddress.IPv6Any)
                 || address.IsIPv6LinkLocal
                 || address.IsIPv6SiteLocal
@@ -123,6 +145,9 @@ public sealed class SsrfGuard
             _ => false,
         };
     }
+
+    private static bool IsNat64(byte[] b) =>
+        b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b[4..12].All(x => x == 0);
 }
 
 public sealed class SsrfBlockedException(string message) : Exception(message);

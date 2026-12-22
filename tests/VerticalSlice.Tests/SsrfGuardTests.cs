@@ -1,5 +1,8 @@
 extern alias McpGatewayHost;
+using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using McpGatewayHost::McpGateway;
 using McpGatewayHost::McpGateway.Security;
@@ -44,6 +47,9 @@ public class SsrfGuardTests
     [InlineData("::ffff:169.254.169.254")]
     [InlineData("::ffff:127.0.0.1")]
     [InlineData("::ffff:10.0.0.1")]
+    [InlineData("64:ff9b::169.254.169.254")]
+    [InlineData("64:ff9b::10.0.0.1")]
+    [InlineData("64:ff9b::1.1.1.1")]
     public void BlocksPrivateAndReservedAddresses(string address) =>
         Assert.True(SsrfGuard.IsBlocked(IPAddress.Parse(address)), address);
 
@@ -56,6 +62,7 @@ public class SsrfGuardTests
     [InlineData("169.253.255.255")]
     [InlineData("2606:4700:4700::1111")]
     [InlineData("::ffff:8.8.8.8")]
+    [InlineData("64:ff9b:1::1.1.1.1")]
     public void AllowsPublicAddresses(string address) =>
         Assert.False(SsrfGuard.IsBlocked(IPAddress.Parse(address)), address);
 
@@ -188,5 +195,89 @@ public class GatewayFetchTests : IAsyncLifetime
         using var fetcher = Fetcher(new ListLogger<GatewayFetcher>());
         var result = await fetcher.GetAsync("http://example.com/", CancellationToken.None);
         Assert.Contains("https", result.Error);
+    }
+}
+
+public class ConnectFallbackTests
+{
+    [Fact]
+    public async Task FallsBackToNextValidatedAddressWhenFirstRefuses()
+    {
+        var listener = new TcpListener(IPAddress.Parse("127.0.0.2"), 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var accepted = 0;
+        var server = Task.Run(async () =>
+        {
+            using var socket = await listener.AcceptSocketAsync();
+            Interlocked.Increment(ref accepted);
+            var buffer = new byte[4096];
+            await socket.ReceiveAsync(buffer);
+            await socket.SendAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"));
+        });
+
+        var resolved = 0;
+        var guard = new SsrfGuard(
+            null,
+            allowInsecureLoopbackForTesting: true,
+            (_, _) =>
+            {
+                resolved++;
+                return Task.FromResult(new[] { IPAddress.Loopback, IPAddress.Parse("127.0.0.2") });
+            });
+        using var http = new HttpClient(new SocketsHttpHandler { ConnectCallback = guard.ConnectAsync });
+        try
+        {
+            var body = await http.GetStringAsync($"http://localhost:{port}/");
+            Assert.Equal("ok", body);
+            await server.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, accepted);
+            Assert.Equal(1, resolved);
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+}
+
+public class AttemptTimeoutTests : IAsyncLifetime
+{
+    private Upstream _upstream = null!;
+
+    public async Task InitializeAsync() => _upstream = await Upstream.StartAsync();
+
+    public async Task DisposeAsync() => await _upstream.DisposeAsync();
+
+    [Fact]
+    public async Task StalledResponseBodyTimesOutWithinAttemptTimeout()
+    {
+        var logger = new ListLogger<GatewayFetcher>();
+        using var fetcher = new GatewayFetcher(
+            new SsrfGuard(null, allowInsecureLoopbackForTesting: true),
+            new CredentialMap(null),
+            logger,
+            TimeSpan.FromMilliseconds(250));
+        var started = Stopwatch.GetTimestamp();
+        var result = await fetcher.GetAsync(_upstream.Address + "slow", CancellationToken.None);
+        var elapsed = Stopwatch.GetElapsedTime(started);
+        Assert.Equal("upstream request failed", result.Error);
+        Assert.True(elapsed < TimeSpan.FromSeconds(5), $"took {elapsed}");
+    }
+
+    [Fact]
+    public async Task CallerCancellationPropagatesImmediately()
+    {
+        var logger = new ListLogger<GatewayFetcher>();
+        using var fetcher = new GatewayFetcher(
+            new SsrfGuard(null, allowInsecureLoopbackForTesting: true),
+            new CredentialMap(null),
+            logger,
+            TimeSpan.FromSeconds(15));
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        var started = Stopwatch.GetTimestamp();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fetcher.GetAsync(_upstream.Address + "slow", cts.Token));
+        var elapsed = Stopwatch.GetElapsedTime(started);
+        Assert.True(elapsed < TimeSpan.FromSeconds(5), $"took {elapsed}");
     }
 }

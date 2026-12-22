@@ -34,9 +34,9 @@ var peers = new Dictionary<string, Uri>
     ["specialist"] = new(Environment.GetEnvironmentVariable("SPECIALIST_URL") ?? throw new InvalidOperationException("SPECIALIST_URL is not set")),
 };
 
-builder.Services.AddSingleton<IModelClient>(_ => new FoundryModelClient(ModelConfig.FromEnvironment(), new HttpClient()));
-builder.Services.AddSingleton<IMcpToolClient>(_ => new McpToolClient(new Dictionary<string, Uri>(), policy, AgentName, new HttpClient()));
-builder.Services.AddSingleton<IA2AClient>(_ => new A2AClient(new HttpClient()));
+builder.Services.AddSingleton<IModelClient>(_ => new FoundryModelClient(ModelConfig.FromEnvironment(), new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })));
+builder.Services.AddSingleton<IMcpToolClient>(_ => new McpToolClient(new Dictionary<string, Uri>(), policy, AgentName, new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })));
+builder.Services.AddSingleton<IA2AClient>(_ => new A2AClient(new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })));
 builder.Services.AddSingleton(sp => new AgentActivities(
     sp.GetRequiredService<IModelClient>(),
     sp.GetRequiredService<IMcpToolClient>(),

@@ -42,13 +42,13 @@ var servers = new Dictionary<string, Uri>
 };
 var tokenPath = Environment.GetEnvironmentVariable("MCP_TOKEN_PATH");
 
-builder.Services.AddSingleton<IModelClient>(_ => new FoundryModelClient(ModelConfig.FromEnvironment(), new HttpClient()));
+builder.Services.AddSingleton<IModelClient>(_ => new FoundryModelClient(ModelConfig.FromEnvironment(), new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })));
 builder.Services.AddSingleton<IMcpToolClient>(_ => new McpToolClient(
     servers,
     policy,
     AgentName,
-    new HttpClient(new ProjectedTokenHandler(tokenPath: tokenPath) { InnerHandler = new HttpClientHandler() })));
-builder.Services.AddSingleton<IA2AClient>(_ => new A2AClient(new HttpClient()));
+    new HttpClient(new ProjectedTokenHandler(tokenPath: tokenPath) { InnerHandler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) } })));
+builder.Services.AddSingleton<IA2AClient>(_ => new A2AClient(new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })));
 builder.Services.AddSingleton(sp => new AgentActivities(
     sp.GetRequiredService<IModelClient>(),
     sp.GetRequiredService<IMcpToolClient>(),

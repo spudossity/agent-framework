@@ -22,9 +22,16 @@ public sealed partial class GatewayFetcher : IDisposable
     private readonly CredentialMap _credentials;
     private readonly HttpClient _http;
     private readonly ILogger<GatewayFetcher> _logger;
+    private readonly TimeSpan _attemptTimeout;
 
     public GatewayFetcher(SsrfGuard guard, CredentialMap credentials, ILogger<GatewayFetcher> logger)
+        : this(guard, credentials, logger, TimeSpan.FromSeconds(15))
     {
+    }
+
+    internal GatewayFetcher(SsrfGuard guard, CredentialMap credentials, ILogger<GatewayFetcher> logger, TimeSpan attemptTimeout)
+    {
+        _attemptTimeout = attemptTimeout;
         _guard = guard;
         _credentials = credentials;
         _logger = logger;
@@ -34,7 +41,7 @@ public sealed partial class GatewayFetcher : IDisposable
             UseCookies = false,
             ConnectCallback = guard.ConnectAsync,
         };
-        _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        _http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     public async Task<HttpGetResult> GetAsync(string url, CancellationToken cancellationToken)
@@ -60,21 +67,23 @@ public sealed partial class GatewayFetcher : IDisposable
 
             for (var attempt = 0; ; attempt++)
             {
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                attemptCts.CancelAfter(_attemptTimeout);
                 try
                 {
                     using var request = new HttpRequestMessage(HttpMethod.Get, uri);
                     _credentials.Apply(request);
                     Telemetry.Inject(request);
-                    using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                    using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
                     status = (int)response.StatusCode;
                     if (attempt < MaxRetries && response.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
                     {
                         continue;
                     }
-                    var (body, truncated) = await ReadCappedAsync(response.Content, cancellationToken);
+                    var (body, truncated) = await ReadCappedAsync(response.Content, attemptCts.Token);
                     return new HttpGetResult(status, response.Content.Headers.ContentType?.ToString(), body, truncated, null);
                 }
-                catch (Exception ex) when (ex is HttpRequestException or IOException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+                catch (Exception ex) when (ex is HttpRequestException or IOException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
                 {
                     if (ex is HttpRequestException { InnerException: SsrfBlockedException blocked })
                     {

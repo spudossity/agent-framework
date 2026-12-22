@@ -139,6 +139,13 @@ internal sealed class Upstream : IAsyncDisposable
         app.MapGet("/other", () => Results.Text("other"));
         app.MapGet("/big", () => Results.Text(new string('x', 70 * 1024), "text/plain"));
         app.MapGet("/redirect", () => Results.Redirect("http://169.254.169.254/metadata/instance"));
+        app.MapGet("/slow", async (HttpContext context) =>
+        {
+            context.Response.ContentType = "text/plain";
+            await context.Response.WriteAsync("start", context.RequestAborted);
+            await context.Response.Body.FlushAsync(context.RequestAborted);
+            await Task.Delay(Timeout.Infinite, context.RequestAborted);
+        });
         app.MapGet("/flaky", (HttpContext context) =>
         {
             var count = self!.Requests.Count(r => r.Path == "/flaky");
