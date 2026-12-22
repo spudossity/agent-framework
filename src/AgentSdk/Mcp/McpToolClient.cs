@@ -119,8 +119,20 @@ public sealed class McpToolClient : IMcpToolClient, IAsyncDisposable
 
     private static async ValueTask DisposeAsync(Session session)
     {
-        await session.Client.DisposeAsync();
-        await session.Transport.DisposeAsync();
+        try
+        {
+            await session.Client.DisposeAsync();
+        }
+        catch
+        {
+        }
+        try
+        {
+            await session.Transport.DisposeAsync();
+        }
+        catch
+        {
+        }
     }
 
     private async Task<Session> GetSessionAsync(string server, CancellationToken cancellationToken)
@@ -177,11 +189,13 @@ public sealed class McpToolClient : IMcpToolClient, IAsyncDisposable
         }
         try
         {
-            foreach (var session in _sessions.Values)
+            foreach (var entry in _sessions.ToArray())
             {
-                await DisposeAsync(session);
+                if (_sessions.TryRemove(entry))
+                {
+                    await DisposeAsync(entry.Value);
+                }
             }
-            _sessions.Clear();
         }
         finally
         {
