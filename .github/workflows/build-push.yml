@@ -8,7 +8,6 @@ name: build-push
 
 permissions:
   contents: read
-  id-token: write
 
 env:
   REGISTRY: crspudossity.azurecr.io
@@ -58,6 +57,9 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: dev
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
