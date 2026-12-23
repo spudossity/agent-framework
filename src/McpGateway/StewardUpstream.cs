@@ -51,7 +51,7 @@ public sealed class StewardUpstream : IDisposable
         _time = time;
         _http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
         _appId = Blank(appId) ? null : appId!.Trim();
-        _installationId = Blank(installationId) ? null : installationId!.Trim();
+        _installationId = Blank(installationId) || !installationId!.Trim().All(char.IsAsciiDigit) ? null : installationId.Trim();
         if (!Blank(privateKey))
         {
             var rsa = RSA.Create();

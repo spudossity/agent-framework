@@ -8,7 +8,7 @@ namespace VerticalSlice.Tests;
 public class CommentPrRenovateOnlyTests
 {
     private static string Pull(string author, string headRef) =>
-        "{\"number\":4,\"user\":{\"login\":\"" + author + "\"},\"head\":{\"ref\":\"" + headRef + "\"}}";
+        "{\"number\":4,\"state\":\"open\",\"user\":{\"login\":\"" + author + "\"},\"head\":{\"ref\":\"" + headRef + "\"}}";
 
     private static StewardHarness Harness(string pullJson)
     {

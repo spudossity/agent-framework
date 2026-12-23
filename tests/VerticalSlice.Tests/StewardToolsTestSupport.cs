@@ -83,7 +83,7 @@ internal sealed class StewardHarness : IDisposable
         return FakeUpstream.Json(HttpStatusCode.NotFound, "{}");
     }
 
-    public const string RenovatePull = "{\"number\":1,\"user\":{\"login\":\"spudossity-renovate[bot]\"},\"head\":{\"ref\":\"renovate/foo\"}}";
+    public const string RenovatePull = "{\"number\":1,\"state\":\"open\",\"user\":{\"login\":\"spudossity-renovate[bot]\"},\"head\":{\"ref\":\"renovate/foo\"}}";
 
     public static bool IsPull(UpstreamSeen seen) =>
         seen.Method == HttpMethod.Get && System.Text.RegularExpressions.Regex.IsMatch(seen.Url, @"/repos/[^/]+/[^/]+/pulls/[0-9]+$");
