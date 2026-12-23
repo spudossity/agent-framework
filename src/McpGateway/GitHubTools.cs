@@ -91,6 +91,11 @@ public sealed partial class GitHubTools(StewardUpstream upstream)
     public const int MaxCommentBytes = 16 * 1024;
     private const string RenovateAuthor = "spudossity-renovate[bot]";
 
+    private const string NotRenovatePr = "not_renovate_pr";
+
+    private static bool IsRenovatePr(JsonElement pr) =>
+        Login(pr) == RenovateAuthor || Str(pr.GetProperty("head"), "ref").StartsWith("renovate/", StringComparison.Ordinal);
+
     [GeneratedRegex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")]
     private static partial Regex RepoPattern();
 
@@ -140,7 +145,7 @@ public sealed partial class GitHubTools(StewardUpstream upstream)
                 {
                     var author = Login(pr);
                     var headRef = Str(pr.GetProperty("head"), "ref");
-                    if (author == RenovateAuthor || headRef.StartsWith("renovate/", StringComparison.Ordinal))
+                    if (IsRenovatePr(pr))
                     {
                         pulls.Add(new PullSummary(name, pr.GetProperty("number").GetInt32(), Str(pr, "title"), Str(pr.GetProperty("head"), "sha"), headRef, author, Bool(pr, "draft"), pr.GetProperty("updated_at").GetDateTimeOffset()));
                     }
@@ -378,6 +383,18 @@ public sealed partial class GitHubTools(StewardUpstream upstream)
         if (StewardUpstream.ErrorFor(pull) is { } pullError)
         {
             return new CommentPrResult(null, null, pullError);
+        }
+        try
+        {
+            using var pullDoc = JsonDocument.Parse(pull.Body);
+            if (!IsRenovatePr(pullDoc.RootElement))
+            {
+                return new CommentPrResult(null, null, NotRenovatePr);
+            }
+        }
+        catch (Exception ex) when (IsBadPayload(ex))
+        {
+            return new CommentPrResult(null, null, StewardUpstream.RequestFailed);
         }
         var response = await upstream.GitHubAsync(HttpMethod.Post, $"{root}/issues/{pr}/comments", JsonSerializer.Serialize(new { body }), false, cancellationToken);
         if (StewardUpstream.ErrorFor(response) is { } error)
