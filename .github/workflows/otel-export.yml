@@ -10,10 +10,11 @@ permissions: {}
 jobs:
   export:
     if: github.event.workflow_run.event != 'pull_request_target' && github.event.workflow_run.head_repository.full_name == github.repository
+    cache-mode: none
     permissions:
       actions: read
       contents: read
-    uses: spudossity/actions/.github/workflows/otel-export.yml@923eb2bd01388f7ccd6f96944c25a7e630415cd9  # v0.6.0
+    uses: spudossity/actions/.github/workflows/otel-export.yml@011903586634a8630e785d5488f188aa169df9be  # v0.6.1
     with:
       run-id: ${{ github.event.workflow_run.id }}
     secrets:
