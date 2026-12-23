@@ -16,7 +16,7 @@ public class StewardToolsTests
         FakeUpstream.Json(HttpStatusCode.OK, url.Contains("/gitops/", StringComparison.Ordinal) ? gitops : framework);
 
     [Fact]
-    public async Task ListRenovatePrsFiltersByAuthorOrBranchAndSorts()
+    public async Task ListRenovatePrsFiltersByAuthorAndSorts()
     {
         using var h = new StewardHarness();
         h.Http.Respond = (seen, n) => seen.Url.Contains("/pulls?", StringComparison.Ordinal)
@@ -29,8 +29,8 @@ public class StewardToolsTests
 
         Assert.Null(result.Error);
         Assert.False(result.Truncated);
-        Assert.Equal([("spudossity/agent-framework", 1), ("spudossity/gitops", 3), ("spudossity/gitops", 5)], result.Pulls.Select(p => (p.Repo, p.Number)));
-        Assert.Equal("sha5", result.Pulls[2].HeadSha);
+        Assert.Equal([("spudossity/agent-framework", 1), ("spudossity/gitops", 5)], result.Pulls.Select(p => (p.Repo, p.Number)));
+        Assert.Equal("sha5", result.Pulls[1].HeadSha);
         Assert.All(h.Http.Requests.Where(r => r.Url.Contains("/pulls?", StringComparison.Ordinal)), r => Assert.Contains("per_page=100", r.Url));
     }
 
@@ -39,7 +39,7 @@ public class StewardToolsTests
     {
         using var h = new StewardHarness();
         h.Http.Respond = (seen, n) => seen.Url.Contains("/pulls?", StringComparison.Ordinal)
-            ? FakeUpstream.Json(HttpStatusCode.OK, "[" + Pull(3, "other", "renovate/npm-foo") + "]", "<https://api.github.com/x?page=2>; rel=\"next\"")
+            ? FakeUpstream.Json(HttpStatusCode.OK, "[" + Pull(3, "spudossity-renovate[bot]", "renovate/npm-foo") + "," + Pull(4, "other", "renovate/other") + "]", "<https://api.github.com/x?page=2>; rel=\"next\"")
             : h.Default(seen, n);
 
         var result = await h.Tools.ListRenovatePrs("spudossity/gitops");

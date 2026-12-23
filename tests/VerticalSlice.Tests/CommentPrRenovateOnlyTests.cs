@@ -24,8 +24,8 @@ public class CommentPrRenovateOnlyTests
 
     [Theory]
     [InlineData("spudossity-renovate[bot]", "custom-branch")]
-    [InlineData("alice", "renovate/npm-foo")]
-    public async Task RenovatePrAcceptsComment(string author, string headRef)
+    [InlineData("spudossity-renovate[bot]", "renovate/npm-foo")]
+    public async Task RenovateAuthoredPrAcceptsComment(string author, string headRef)
     {
         using var h = Harness(Pull(author, headRef));
         var result = await h.Tools.CommentPr("spudossity/gitops", 4, "note");
@@ -35,6 +35,7 @@ public class CommentPrRenovateOnlyTests
     }
 
     [Theory]
+    [InlineData("alice", "renovate/npm-foo")]
     [InlineData("alice", "feature/x")]
     [InlineData("spudoss", "main")]
     [InlineData("app/renovate", "deps")]

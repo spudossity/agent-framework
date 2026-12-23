@@ -93,8 +93,7 @@ public sealed partial class GitHubTools(StewardUpstream upstream)
 
     private const string NotRenovatePr = "not_renovate_pr";
 
-    private static bool IsRenovatePr(JsonElement pr) =>
-        Login(pr) == RenovateAuthor || Str(pr.GetProperty("head"), "ref").StartsWith("renovate/", StringComparison.Ordinal);
+    private static bool IsRenovatePr(JsonElement pr) => Login(pr) == RenovateAuthor;
 
     [GeneratedRegex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")]
     private static partial Regex RepoPattern();
