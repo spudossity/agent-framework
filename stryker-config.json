@@ -1,0 +1,20 @@
+{
+  "stryker-config": {
+    "solution": "AgentFramework.slnx",
+    "configuration": "Release",
+    "mutate": [
+      "**/McpGateway/Security/*.cs",
+      "**/McpGateway/Program.cs",
+      "**/AgentSdk/Contracts/ToolPolicyLoader.cs",
+      "**/AgentSdk/Contracts/Contracts.cs",
+      "**/AgentSdk/Temporal/AgentActivities.cs",
+      "**/AgentSdk/Temporal/AgentRunWorkflow.cs",
+      "**/AgentRegistry/KubernetesServiceWatcher.cs",
+      "**/AgentRegistry/AgentRegistrySyncService.cs"
+    ],
+    "mutation-level": "Standard",
+    "ignore-mutations": [],
+    "reporters": ["progress", "html", "json", "markdown"],
+    "thresholds": { "high": 80, "low": 60, "break": 0 }
+  }
+}
