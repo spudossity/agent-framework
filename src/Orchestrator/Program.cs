@@ -42,7 +42,8 @@ builder.Services.AddSingleton<IPeerResolver>(sp => new RegistryPeerResolver(
     new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2) }),
     sp.GetRequiredService<PeerDiscoveryOptions>(),
     peers,
-    sp.GetRequiredService<TimeProvider>()));
+    sp.GetRequiredService<TimeProvider>(),
+    sp.GetRequiredService<ILogger<RegistryPeerResolver>>()));
 builder.Services.AddSingleton<IModelClient>(_ => new FoundryModelClient(ModelConfig.FromEnvironment(), new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })));
 builder.Services.AddSingleton<IMcpToolClient>(_ => new McpToolClient(new Dictionary<string, Uri>(), policy, AgentName, new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })));
 builder.Services.AddSingleton<IA2AClient>(_ => new A2AClient(new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })));

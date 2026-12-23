@@ -4,6 +4,7 @@ using System.Net.Security;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AgentRegistry;
 
@@ -248,7 +249,7 @@ public sealed class KubernetesServiceWatcher : IKubernetesServiceWatcher, IDispo
     public void Dispose() => _http.Dispose();
 }
 
-public sealed class AgentCardFetcher(HttpClient http) : IAgentCardFetcher
+public sealed partial class AgentCardFetcher(HttpClient http, ILogger<AgentCardFetcher>? logger = null) : IAgentCardFetcher
 {
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
     public const int MaxCardBytes = 256 * 1024;
@@ -278,7 +279,16 @@ public sealed class AgentCardFetcher(HttpClient http) : IAgentCardFetcher
                 body.Write(chunk, 0, read);
             }
             var card = JsonSerializer.Deserialize<AgentSdk.Contracts.AgentCard>(body.GetBuffer().AsSpan(0, (int)body.Length), AgentSdk.Contracts.JsonDefaults.Options);
-            return string.IsNullOrEmpty(card?.Name) ? null : card;
+            if (card is null || string.IsNullOrEmpty(card.Name))
+            {
+                return null;
+            }
+            if (!AgentSdk.Discovery.PeerUrl.TryParse(card.Url, out _))
+            {
+                LogRejectedCardUrl(logger ?? NullLogger<AgentCardFetcher>.Instance, card.Name, card.Url);
+                return null;
+            }
+            return card;
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
         {
@@ -286,4 +296,7 @@ public sealed class AgentCardFetcher(HttpClient http) : IAgentCardFetcher
             return null;
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "rejecting agent card {Agent}: url {Url} is not an http(s) *.svc.cluster.local url")]
+    private static partial void LogRejectedCardUrl(ILogger logger, string agent, string url);
 }

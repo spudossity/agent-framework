@@ -75,7 +75,7 @@ public sealed class AgentActivities
         {
             throw new UnknownPeerException(peer);
         }
-        System.Diagnostics.Activity.Current?.SetTag("agent.peer.source", source.ToString().ToLowerInvariant());
+        System.Diagnostics.Activity.Current?.SetTag(Observability.Telemetry.PeerSource, source == PeerSource.LastKnownGood ? "last_known_good" : source.ToString().ToLowerInvariant());
         if (input.RemainingTokens < 1 || input.RemainingTurns < 1)
         {
             throw new ApplicationFailureException(

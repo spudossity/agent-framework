@@ -187,19 +187,19 @@ public class PeerDiscoveryTests
         time.Advance(TimeSpan.FromSeconds(29));
         Assert.Equal(PeerSource.Cache, (await FoundAsync(resolver)).Source);
         time.Advance(TimeSpan.FromSeconds(1));
-        handler.Respond = (_, _) => Task.FromResult(RegistryHandler.Json([("specialist", "http://moved-specialist:8080")]));
-        Assert.Equal(new PeerResolution.Found(new Uri("http://moved-specialist:8080"), PeerSource.Registry), await FoundAsync(resolver));
+        handler.Respond = (_, _) => Task.FromResult(RegistryHandler.Json([("specialist", "http://moved-specialist.specialist-dev.svc.cluster.local")]));
+        Assert.Equal(new PeerResolution.Found(new Uri("http://moved-specialist.specialist-dev.svc.cluster.local"), PeerSource.Registry), await FoundAsync(resolver));
         Assert.Equal(2, handler.Calls);
     }
 
     [Fact]
     public async Task OneRegistryListServesEveryPeer()
     {
-        var handler = RegistryHandler.Listing(("specialist", RegistryPeer), ("other", "http://other:8080"));
+        var handler = RegistryHandler.Listing(("specialist", RegistryPeer), ("other", "http://other.other-dev.svc.cluster.local"));
         var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(), StaticPeers, new ManualTimeProvider());
 
         await FoundAsync(resolver);
-        Assert.Equal(new PeerResolution.Found(new Uri("http://other:8080"), PeerSource.Cache), await FoundAsync(resolver, "other"));
+        Assert.Equal(new PeerResolution.Found(new Uri("http://other.other-dev.svc.cluster.local"), PeerSource.Cache), await FoundAsync(resolver, "other"));
         Assert.Equal(1, handler.Calls);
     }
 
@@ -285,7 +285,7 @@ public class PeerDiscoveryTests
         Assert.Equal(PeerSource.Registry, (await FoundAsync(resolver)).Source);
         time.Advance(TimeSpan.FromSeconds(31));
 
-        handler.Respond = (_, _) => Task.FromResult(RegistryHandler.Json([("other", "http://other:8080")]));
+        handler.Respond = (_, _) => Task.FromResult(RegistryHandler.Json([("other", "http://other.other-dev.svc.cluster.local")]));
         Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
         Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
         Assert.Equal(2, handler.Calls);
@@ -298,7 +298,7 @@ public class PeerDiscoveryTests
     [Fact]
     public async Task RegistryAnswerWithoutPeerOrStaticIsNotFound()
     {
-        var handler = RegistryHandler.Listing(("other", "http://other:8080"));
+        var handler = RegistryHandler.Listing(("other", "http://other.other-dev.svc.cluster.local"));
         var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(), StaticPeers, new ManualTimeProvider());
         Assert.Equal(new PeerResolution.NotFound("nobody"), await resolver.ResolveAsync("nobody"));
     }
@@ -351,6 +351,130 @@ public class PeerDiscoveryTests
                 Environment.SetEnvironmentVariable(n, v);
             }
         }
+    }
+
+    private static HttpResponseMessage RawJson(string json) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+
+    [Theory]
+    [InlineData("[{}]")]
+    [InlineData("[null]")]
+    public async Task SparseRegistryJsonFallsBackToLastKnownGood(string json)
+    {
+        var handler = RegistryHandler.Listing(("specialist", RegistryPeer));
+        var time = new ManualTimeProvider();
+        var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(), StaticPeers, time);
+        Assert.Equal(PeerSource.Registry, (await FoundAsync(resolver)).Source);
+        time.Advance(TimeSpan.FromSeconds(31));
+
+        handler.Respond = (_, _) => Task.FromResult(RawJson(json));
+        Assert.Equal(new PeerResolution.Found(new Uri(RegistryPeer), PeerSource.LastKnownGood), await FoundAsync(resolver));
+    }
+
+    [Theory]
+    [InlineData("[{}]")]
+    [InlineData("[null]")]
+    public async Task SparseRegistryJsonOnColdStartFallsBackToStatic(string json)
+    {
+        var handler = new RegistryHandler((_, _) => Task.FromResult(RawJson(json)));
+        var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(), StaticPeers, new ManualTimeProvider());
+        Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
+    }
+
+    [Fact]
+    public async Task PeerRemovedFromHealthyRegistryIsNotResurrectedByLaterOutage()
+    {
+        var handler = RegistryHandler.Listing(("specialist", RegistryPeer));
+        var time = new ManualTimeProvider();
+        var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(), StaticPeers, time);
+        Assert.Equal(PeerSource.Registry, (await FoundAsync(resolver)).Source);
+
+        time.Advance(TimeSpan.FromSeconds(31));
+        handler.Respond = (_, _) => Task.FromResult(RegistryHandler.Json([("other", "http://other.other-dev.svc.cluster.local")]));
+        Assert.Equal(PeerSource.Static, (await FoundAsync(resolver)).Source);
+
+        time.Advance(TimeSpan.FromSeconds(31));
+        handler.Respond = RegistryHandler.Down;
+        Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
+    }
+
+    public static TheoryData<string> RejectedPeerUrls => ["file:///etc/passwd", "specialist:8080", "https://evil.example.com/a2a"];
+
+    [Theory]
+    [MemberData(nameof(RejectedPeerUrls))]
+    public async Task RegistryEntryWithDisallowedUrlIsSkipped(string badUrl)
+    {
+        var handler = RegistryHandler.Listing(("specialist", badUrl));
+        var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(), StaticPeers, new ManualTimeProvider());
+        Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
+
+        var noStatic = new RegistryPeerResolver(new HttpClient(handler), Options(), new Dictionary<string, Uri>(), new ManualTimeProvider());
+        Assert.Equal(new PeerResolution.NotFound("specialist"), await noStatic.ResolveAsync("specialist"));
+    }
+
+
+    [Fact]
+    public async Task EmptyListThenServerErrorUsesStatic()
+    {
+        var calls = 0;
+        var handler = new RegistryHandler((_, _) => Task.FromResult(++calls == 1 ? RawJson("[]") : new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+        var time = new ManualTimeProvider();
+        var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(), StaticPeers, time);
+        Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
+        time.Advance(TimeSpan.FromSeconds(31));
+        Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
+        Assert.Equal(2, calls);
+    }
+
+    [Theory]
+    [InlineData("[{}]")]
+    [InlineData("[null]")]
+    public async Task SparseRegistryJsonOnColdStartUsesStatic(string json)
+    {
+        var handler = new RegistryHandler((_, _) => Task.FromResult(RawJson(json)));
+        var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(), StaticPeers, new ManualTimeProvider());
+        Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
+    }
+
+    [Theory]
+    [InlineData("file:///etc/passwd")]
+    [InlineData("specialist:8080")]
+    [InlineData("https://evil.example.com/a2a")]
+    [InlineData("http://127.0.0.1:8080")]
+    public async Task DisallowedRegistryCardUrlIsRejectedAndFallsBackToStatic(string badUrl)
+    {
+        var handler = RegistryHandler.Listing(("specialist", badUrl));
+        var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(), StaticPeers, new ManualTimeProvider());
+        Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1:18920")]
+    [InlineData("http://127.0.0.1:18920")]
+    [InlineData("file:///etc/passwd")]
+    [InlineData("http://registry.example.com")]
+    public void BadRegistryUrlFailsStartup(string value)
+    {
+        var saved = Environment.GetEnvironmentVariable("AGENT_REGISTRY_URL");
+        try
+        {
+            Environment.SetEnvironmentVariable("AGENT_REGISTRY_URL", value);
+            var error = Assert.Throws<InvalidOperationException>(() => PeerDiscoveryOptions.FromEnvironment());
+            Assert.Contains("AGENT_REGISTRY_URL", error.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AGENT_REGISTRY_URL", saved);
+        }
+    }
+
+    [Fact]
+    public async Task MissingPeerWithRegistryUpStaysStatic()
+    {
+        var handler = RegistryHandler.Listing(("other", "http://other.other-dev.svc.cluster.local"));
+        var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(), StaticPeers, new ManualTimeProvider());
+        Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
+        Assert.Equal(new PeerResolution.NotFound("nobody"), await resolver.ResolveAsync("nobody"));
     }
 }
 
@@ -422,7 +546,7 @@ public class PeerSourceSpanTests
     [Theory]
     [InlineData(PeerSource.Cache, "cache")]
     [InlineData(PeerSource.Registry, "registry")]
-    [InlineData(PeerSource.LastKnownGood, "lastknowngood")]
+    [InlineData(PeerSource.LastKnownGood, "last_known_good")]
     [InlineData(PeerSource.Static, "static")]
     public async Task FoundPeerTagsSpanWithSource(PeerSource source, string expected)
     {

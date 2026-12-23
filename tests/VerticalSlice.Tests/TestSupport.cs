@@ -30,7 +30,7 @@ using TaskStatus = AgentSdk.Contracts.TaskStatus;
 
 namespace VerticalSlice.Tests;
 
-internal sealed record Seen(string Path, string? Traceparent, string? TraceId, string Body);
+internal sealed record Seen(string Path, string? Traceparent, string? TraceId, string Body, string? Authorization = null);
 
 internal sealed class TraceCapture
 {
@@ -52,7 +52,8 @@ internal sealed class CaptureStartupFilter(TraceCapture capture) : IStartupFilte
                 context.Request.Path,
                 context.Request.Headers["traceparent"].FirstOrDefault(),
                 Activity.Current?.TraceId.ToHexString(),
-                body));
+                body,
+                context.Request.Headers.Authorization.FirstOrDefault()));
         });
         next(app);
     };

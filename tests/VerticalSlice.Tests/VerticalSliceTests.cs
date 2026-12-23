@@ -149,6 +149,13 @@ public class VerticalSliceTests
         }
         Assert.Contains(upstream.Requests, r => r.Path == "/ok" && r.Traceparent?.Split('-')[1] == TraceId);
 
+        var gatewayMcp = gateway.Capture.Requests.Where(r => r.Path == "/mcp").ToList();
+        Assert.NotEmpty(gatewayMcp);
+        Assert.All(gatewayMcp, r => Assert.Equal("Bearer specialist-projected-token", r.Authorization));
+        var clusterMetaMcp = clusterMeta.Capture.Requests.Where(r => r.Path == "/mcp").ToList();
+        Assert.NotEmpty(clusterMetaMcp);
+        Assert.All(clusterMetaMcp, r => Assert.Null(r.Authorization));
+
         var second = await Slice.SendAsync(client, Request("session-a", "user-a", "turn two"), Traceparent);
         Assert.Equal(TaskStatus.Completed, second.Status);
         var turnTwo = orchestratorModel.Calls.Last();

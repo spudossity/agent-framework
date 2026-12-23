@@ -66,14 +66,14 @@ public sealed class McpFixture : IAsyncLifetime
         }
     }
 
-    public static HttpClient CreateHttpClient(Func<CancellationToken, Task<string?>>? tokenProvider = null, string? tokenPath = null)
+    public static HttpClient CreateHttpClient(Func<CancellationToken, Task<string?>>? tokenProvider = null, string? tokenPath = null, Uri? gateway = null)
     {
-        var handler = new ProjectedTokenHandler(tokenProvider, tokenPath) { InnerHandler = new HttpClientHandler() };
+        var handler = new ProjectedTokenHandler(tokenProvider, tokenPath, gateway) { InnerHandler = new HttpClientHandler() };
         return new HttpClient(handler);
     }
 
     public McpToolClient CreateClient(ToolPolicy? policy = null, Func<CancellationToken, Task<string?>>? tokenProvider = null, string? tokenPath = null) =>
-        new(new Dictionary<string, Uri> { ["search"] = Endpoint }, policy ?? TestData.Policy, "orchestrator", CreateHttpClient(tokenProvider, tokenPath));
+        new(new Dictionary<string, Uri> { ["search"] = Endpoint }, policy ?? TestData.Policy, "orchestrator", CreateHttpClient(tokenProvider, tokenPath, Endpoint));
 }
 
 public class McpTests : IClassFixture<McpFixture>
