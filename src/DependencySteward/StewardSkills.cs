@@ -17,8 +17,7 @@ internal sealed class StewardSkills(GatewayTools gateway)
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
     };
 
-    public static bool IsRenovate(string author, string headRef) =>
-        author == RenovateAuthor || headRef.StartsWith("renovate/", StringComparison.Ordinal);
+    public static bool IsRenovate(string author) => author == RenovateAuthor;
 
     public async Task<object> RunAsync(string skillId, JsonElement input, CancellationToken ct) => skillId switch
     {
@@ -67,7 +66,7 @@ internal sealed class StewardSkills(GatewayTools gateway)
         var failed = new List<SkippedPull>();
         foreach (var summary in pulls)
         {
-            if (!IsRenovate(summary.Author, summary.HeadRef))
+            if (!IsRenovate(summary.Author))
             {
                 skipped.Add(new SkippedPull(summary.Repo, summary.Number, "not_renovate"));
                 continue;
@@ -110,7 +109,7 @@ internal sealed class StewardSkills(GatewayTools gateway)
             throw new ToolFailure($"github_get_pr: {pr.Error ?? "no pull"}");
         }
         var pull = pr.Pull;
-        if (!IsRenovate(pull.Author, pull.HeadRef))
+        if (!IsRenovate(pull.Author))
         {
             return (null, new SkippedPull(pull.Repo, pull.Number, "not_renovate"));
         }
@@ -150,6 +149,10 @@ internal sealed class StewardSkills(GatewayTools gateway)
         if (again.Error is not null || again.Pull is null)
         {
             throw new ToolFailure($"github_get_pr: {again.Error ?? "no pull"}");
+        }
+        if (again.Pull.State != "open")
+        {
+            return (null, new SkippedPull(pull.Repo, pull.Number, "not_open"));
         }
         if (again.Pull.HeadSha != pull.HeadSha)
         {

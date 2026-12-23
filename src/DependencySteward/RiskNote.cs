@@ -33,8 +33,10 @@ internal static class RiskNotes
 
     public static string Marker(string headSha) => $"{MarkerPrefix}{headSha} -->";
 
+    public const string StewardAuthor = "spudossity-dependency-steward[bot]";
+
     public static bool HasMarker(IEnumerable<PullComment> comments, string headSha) =>
-        comments.Any(c => c.Body.Contains(Marker(headSha), StringComparison.Ordinal));
+        comments.Any(c => c.Author == StewardAuthor && c.Body.Contains(Marker(headSha), StringComparison.Ordinal));
 
     private static int Rank(string? severity) => severity?.Trim().ToUpperInvariant() switch
     {
@@ -131,5 +133,5 @@ internal static class RiskNotes
             + $"| Changes | {note.Changes.Count} |\n| CVEs | {note.Cves.Count} |\n\nDetails omitted: the full note exceeds the 16 KiB comment limit.\n";
     }
 
-    private static string Cell(string? value) => (value ?? "").Replace("@", "@\u200D", StringComparison.Ordinal).Replace("|", "\\|", StringComparison.Ordinal).Replace("\r", "", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);
+    private static string Cell(string? value) => (value ?? "").Replace("\\", "\\\\", StringComparison.Ordinal).Replace("`", "\\`", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal).Replace(">", "&gt;", StringComparison.Ordinal).Replace("[", "\\[", StringComparison.Ordinal).Replace("]", "\\]", StringComparison.Ordinal).Replace("#", "\\#", StringComparison.Ordinal).Replace("@", "@\u200D", StringComparison.Ordinal).Replace("|", "\\|", StringComparison.Ordinal).Replace("\r", "", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);
 }

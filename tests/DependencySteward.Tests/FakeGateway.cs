@@ -10,6 +10,8 @@ internal sealed record FakePull(string Repo, int Number, string HeadSha, string 
     public List<PullFile> Files { get; } = [];
     public List<PullComment> Comments { get; } = [];
     public bool CommentsTruncated { get; set; }
+    public int Reads { get; set; }
+    public string State { get; set; } = "open";
 }
 
 internal sealed class FakeGateway : IMcpToolClient
@@ -22,6 +24,7 @@ internal sealed class FakeGateway : IMcpToolClient
     public ConcurrentQueue<(string Tool, string Args)> Calls { get; } = new();
     public List<(string Repo, int Pr, string Body)> Posted { get; } = [];
     public string? ListError { get; set; }
+    public HashSet<(string Repo, int Number)> CloseOnSecondRead { get; } = [];
 
     public IEnumerable<string> ToolsCalled => Calls.Select(c => c.Tool);
 
@@ -58,7 +61,12 @@ internal sealed class FakeGateway : IMcpToolClient
     private GetPrResult GetPr(JsonElement a)
     {
         var p = Find(a);
-        var detail = new PullDetail(p.Repo, p.Number, p.Title, p.Body, "open", false, p.HeadSha, p.HeadRef, "main", p.Author, [], DateTimeOffset.UnixEpoch);
+        p.Reads++;
+        if (p.Reads >= 2 && CloseOnSecondRead.Contains((p.Repo, p.Number)))
+        {
+            p.State = "closed";
+        }
+        var detail = new PullDetail(p.Repo, p.Number, p.Title, p.Body, p.State, false, p.HeadSha, p.HeadRef, "main", p.Author, [], DateTimeOffset.UnixEpoch);
         return new GetPrResult(detail, p.Files, p.Comments, false, p.CommentsTruncated, null);
     }
 

@@ -57,8 +57,8 @@ public class StewardSkillTests
         var gateway = new FakeGateway();
         var a = NugetPull("aaaa1111", 7);
         var b = NugetPull("bbbb2222", 8);
-        a.Comments.Add(new PullComment(1, "someone", "<!-- dependency-steward:v1 head=aaaa1111 -->\nold note", DateTimeOffset.UnixEpoch));
-        b.Comments.Add(new PullComment(2, "someone", "<!-- dependency-steward:v1 head=bbbb2222 -->\nold note", DateTimeOffset.UnixEpoch));
+        a.Comments.Add(new PullComment(1, "spudossity-dependency-steward[bot]", "<!-- dependency-steward:v1 head=aaaa1111 -->\nold note", DateTimeOffset.UnixEpoch));
+        b.Comments.Add(new PullComment(2, "spudossity-dependency-steward[bot]", "<!-- dependency-steward:v1 head=bbbb2222 -->\nold note", DateTimeOffset.UnixEpoch));
         gateway.Pulls.AddRange([a, b]);
 
         var result = await Skills(gateway).TriageAsync(new TriageInput(), CancellationToken.None);
@@ -87,7 +87,7 @@ public class StewardSkillTests
     {
         var gateway = new FakeGateway();
         var pull = NugetPull("aaaa1111");
-        pull.Comments.Add(new PullComment(1, "someone", "<!-- dependency-steward:v1 head=aaaa1111 -->", DateTimeOffset.UnixEpoch));
+        pull.Comments.Add(new PullComment(1, "spudossity-dependency-steward[bot]", "<!-- dependency-steward:v1 head=aaaa1111 -->", DateTimeOffset.UnixEpoch));
         gateway.Pulls.Add(pull);
         var skills = Skills(gateway);
         await skills.TriageAsync(new TriageInput(), CancellationToken.None);
@@ -176,12 +176,79 @@ public class StewardSkillTests
     }
 
     [Theory]
-    [InlineData("spudossity-renovate[bot]", "feature/x", true)]
-    [InlineData("someone", "renovate/npm-foo", true)]
-    [InlineData("app/renovate", "feature/x", false)]
-    [InlineData("someone", "feature/x", false)]
-    public void RenovateDetection(string author, string headRef, bool expected) =>
-        Assert.Equal(expected, StewardSkills.IsRenovate(author, headRef));
+    [InlineData("spudossity-renovate[bot]", true)]
+    [InlineData("app/renovate", false)]
+    [InlineData("someone", false)]
+    public void RenovateDetection(string author, bool expected) =>
+        Assert.Equal(expected, StewardSkills.IsRenovate(author));
+
+    [Fact]
+    public async Task RenovateBranchWithNonRenovateAuthorIsSkipped()
+    {
+        var gateway = new FakeGateway();
+        var pull = new FakePull("spudossity/agent-framework", 5, "abab0001", "renovate/spoof", "mallory");
+        pull.Files.Add(new PullFile("src/App/App.csproj", "modified", 1, 1, NugetPatch, false));
+        gateway.Pulls.Add(pull);
+
+        var result = await Skills(gateway).TriageAsync(new TriageInput(), CancellationToken.None);
+
+        Assert.Equal("not_renovate", Assert.Single(result.Skipped).Reason);
+        Assert.Empty(result.Notes);
+        Assert.Empty(gateway.Posted);
+        Assert.DoesNotContain("mcp-gateway/github_comment_pr", gateway.ToolsCalled);
+    }
+
+    [Fact]
+    public async Task MarkerFromAnotherAuthorDoesNotCountAsNoted()
+    {
+        var gateway = new FakeGateway();
+        var pull = NugetPull();
+        pull.Comments.Add(new PullComment(1, "mallory", "<!-- dependency-steward:v1 head=aaaa1111 -->", DateTimeOffset.UnixEpoch));
+        gateway.Pulls.Add(pull);
+
+        var result = await Skills(gateway).TriageAsync(new TriageInput(), CancellationToken.None);
+
+        Assert.Single(result.Notes);
+        Assert.Empty(result.Skipped);
+        var posted = Assert.Single(gateway.Posted);
+        Assert.Equal(2, pull.Comments.Count);
+        Assert.StartsWith("<!-- dependency-steward:v1 head=aaaa1111 -->", posted.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SpecialCharactersAreEscapedInNoteCells()
+    {
+        var note = new RiskNote("r/x", 1, "abc", "low",
+            [new NoteChange("<img src=x> ![a](http://e) #12 ` tick ` c:\\d | pipe", "1.0.0", "1.0.1", "patch", ["a[1].json"])],
+            [], [new NoteCve("GHSA-<b>", "p", "LOW", "#3")], "merge_ok", "s");
+        var body = RiskNotes.Render(note);
+
+        Assert.DoesNotContain("<img", body, StringComparison.Ordinal);
+        Assert.Contains("&lt;img src=x&gt;", body, StringComparison.Ordinal);
+        Assert.Contains("!\\[a\\](http://e)", body, StringComparison.Ordinal);
+        Assert.Contains("\\#12", body, StringComparison.Ordinal);
+        Assert.Contains("\\` tick \\`", body, StringComparison.Ordinal);
+        Assert.Contains("c:\\\\d", body, StringComparison.Ordinal);
+        Assert.Contains("\\| pipe", body, StringComparison.Ordinal);
+        Assert.Contains("a\\[1\\].json", body, StringComparison.Ordinal);
+        Assert.Contains("GHSA-&lt;b&gt;", body, StringComparison.Ordinal);
+        Assert.Contains("\\#3", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PullClosedBeforePostingIsSkipped()
+    {
+        var gateway = new FakeGateway();
+        var pull = NugetPull();
+        gateway.Pulls.Add(pull);
+        gateway.CloseOnSecondRead.Add((pull.Repo, pull.Number));
+
+        var result = await Skills(gateway).TriageAsync(new TriageInput(), CancellationToken.None);
+
+        Assert.Empty(gateway.Posted);
+        Assert.Empty(result.Notes);
+        Assert.Equal("not_open", Assert.Single(result.Skipped).Reason);
+    }
 
     [Fact]
     public async Task ReposInputListsEachRepo()

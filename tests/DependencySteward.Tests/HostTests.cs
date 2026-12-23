@@ -81,7 +81,6 @@ public class HostTests
         Assert.Equal(1, first.Output!.Value.GetProperty("notes").GetArrayLength());
         Assert.Single(gateway.Posted);
         Assert.StartsWith("<!-- dependency-steward:v1 head=aaaa1111 -->", gateway.Posted[0].Body, StringComparison.Ordinal);
-        Console.WriteLine("POSTED: " + gateway.Posted[0].Body);
 
         var second = await SendAsync(client, "triage_renovate_prs", "{}");
         Assert.Equal(AgentSdk.Contracts.TaskStatus.Completed, second.Status);
