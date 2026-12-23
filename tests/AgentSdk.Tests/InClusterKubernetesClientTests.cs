@@ -55,4 +55,19 @@ public sealed class InClusterKubernetesClientTests : IDisposable
 
         Assert.Equal("Bearer sa-token", request.Headers.Authorization?.ToString());
     }
+
+    [Fact]
+    public async Task RotatedTokenFileIsSentOnTheNextCall()
+    {
+        var path = Path.Combine(_dir, "token");
+        await File.WriteAllTextAsync(path, "token-a\n");
+        using var first = new HttpRequestMessage(HttpMethod.Get, "https://kubernetes.test/api");
+        await InClusterKubernetesClient.SetTokenAsync(first, path, CancellationToken.None);
+        Assert.Equal("Bearer token-a", first.Headers.Authorization?.ToString());
+
+        await File.WriteAllTextAsync(path, "token-b\n");
+        using var second = new HttpRequestMessage(HttpMethod.Get, "https://kubernetes.test/api");
+        await InClusterKubernetesClient.SetTokenAsync(second, path, CancellationToken.None);
+        Assert.Equal("Bearer token-b", second.Headers.Authorization?.ToString());
+    }
 }
