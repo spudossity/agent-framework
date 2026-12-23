@@ -276,7 +276,7 @@ public class SessionDelegationTests
             3,
             null);
         var activities = new AgentActivities(new UnusedModel(), new UnusedMcp(), a2a, "orchestrator", TestData.Policy,
-            new Dictionary<string, Uri> { ["specialist"] = new Uri(TestData.PeerUrl) }, TimeSpan.Zero);
+            new StaticPeerResolver(new Dictionary<string, Uri> { ["specialist"] = new Uri(TestData.PeerUrl) }), TimeSpan.Zero);
 
         await new ActivityEnvironment().RunAsync(() => activities.DelegateAgentAsync(input));
 
