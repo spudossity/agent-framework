@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/spudossity/agent-framework/compare/v0.1.1...v0.2.0) (2026-12-23)
+
+
+### Features
+
+* **orchestrator:** resolve peers via agent-registry with cache and fallback ([#53](https://github.com/spudossity/agent-framework/issues/53)) ([afca966](https://github.com/spudossity/agent-framework/commit/afca9661bcd6ca406b66dc8557b4cee3aaa87d33))
+
 ## [0.1.1](https://github.com/spudossity/agent-framework/compare/v0.1.0...v0.1.1) (2026-12-23)
 
 
