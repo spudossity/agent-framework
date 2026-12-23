@@ -16,9 +16,11 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(ToolPolicyLoader.LoadFromFile(Environment.GetEnvironmentVariable("TOOL_POLICY_PATH") ?? ""));
 builder.Services.AddSingleton<ITokenReviewer>(sp => KubernetesTokenReviewer.CreateInCluster(sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<ToolPolicyEnforcer>();
+builder.Services.AddHttpContextAccessor();
 builder.Services.AddMcpServer()
     .WithHttpTransport(options => options.Stateless = true)
-    .WithTools<GatewayTools>();
+    .WithTools<GatewayTools>()
+    .WithRequestFilters(filters => filters.AddCallToolFilter(ToolPolicyCallToolFilter.EnforcePolicy));
 
 var app = builder.Build();
 app.UseMiddleware<TokenReviewAuthMiddleware>();
