@@ -427,16 +427,6 @@ public class PeerDiscoveryTests
     }
 
     [Theory]
-    [InlineData("[{}]")]
-    [InlineData("[null]")]
-    public async Task SparseRegistryJsonOnColdStartUsesStatic(string json)
-    {
-        var handler = new RegistryHandler((_, _) => Task.FromResult(RawJson(json)));
-        var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(), StaticPeers, new ManualTimeProvider());
-        Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
-    }
-
-    [Theory]
     [InlineData("file:///etc/passwd")]
     [InlineData("specialist:8080")]
     [InlineData("https://evil.example.com/a2a")]

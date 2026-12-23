@@ -4,8 +4,6 @@ namespace Orchestrator.PeerDiscovery;
 
 public sealed record PeerDiscoveryOptions(Uri? RegistryUrl, TimeSpan CacheTtl, TimeSpan RegistryTimeout)
 {
-    internal static bool AllowLoopbackRegistryForTests { get; set; }
-
     public static PeerDiscoveryOptions FromEnvironment() => new(
         ParseRegistryUrl(Environment.GetEnvironmentVariable("AGENT_REGISTRY_URL")),
         TimeSpan.FromSeconds(PositiveInt("PEER_CACHE_TTL_SECONDS", 30)),
@@ -19,8 +17,7 @@ public sealed record PeerDiscoveryOptions(Uri? RegistryUrl, TimeSpan CacheTtl, T
         }
         if (Uri.TryCreate(value, UriKind.Absolute, out var url)
             && url.Scheme is "http" or "https"
-            && (url.Host.EndsWith(".svc.cluster.local", StringComparison.OrdinalIgnoreCase)
-                || (AllowLoopbackRegistryForTests && url.IsLoopback)))
+            && url.Host.EndsWith(".svc.cluster.local", StringComparison.OrdinalIgnoreCase))
         {
             return url;
         }

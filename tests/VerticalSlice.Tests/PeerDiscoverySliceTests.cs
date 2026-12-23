@@ -8,7 +8,9 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using AgentRegistry;
+using AgentSdk.A2A;
 using AgentSdk.Contracts;
+using AgentSdk.Discovery;
 using AgentSdk.Model;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -63,6 +65,49 @@ internal sealed class SliceRegistryHost(SliceWatcher watcher, IAgentCardFetcher 
         StartServer();
         var addresses = Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses;
         return new Uri(addresses.First());
+    }
+}
+
+internal static class ClusterLoopback
+{
+    public static SocketsHttpHandler Handler(bool noRedirect = false) => new()
+    {
+        AllowAutoRedirect = !noRedirect,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        ConnectCallback = async (context, cancellationToken) =>
+        {
+            var host = context.DnsEndPoint.Host;
+            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                if (host.EndsWith(".svc.cluster.local", StringComparison.OrdinalIgnoreCase))
+                {
+                    await socket.ConnectAsync(IPAddress.Loopback, context.DnsEndPoint.Port, cancellationToken);
+                }
+                else
+                {
+                    await socket.ConnectAsync(host, context.DnsEndPoint.Port, cancellationToken);
+                }
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        },
+    };
+
+    public static void RouteOrchestratorClients(IServiceCollection services, string specialistUrl)
+    {
+        services.RemoveAll<IPeerResolver>();
+        services.AddSingleton<IPeerResolver>(sp => new OrchestratorHost::Orchestrator.PeerDiscovery.RegistryPeerResolver(
+            new HttpClient(Handler(noRedirect: true)),
+            sp.GetRequiredService<OrchestratorHost::Orchestrator.PeerDiscovery.PeerDiscoveryOptions>(),
+            new Dictionary<string, Uri> { ["specialist"] = new Uri(specialistUrl) },
+            sp.GetRequiredService<TimeProvider>()));
+        services.RemoveAll<IA2AClient>();
+        services.AddSingleton<IA2AClient>(_ => new A2AClient(new HttpClient(Handler())));
     }
 }
 
@@ -147,7 +192,6 @@ public class PeerDiscoverySliceTests
     public async Task DelegatesToSpecialistDiscoveredFromRegistryWhenStaticUrlIsDead()
     {
         var saved = SaveEnv();
-        OrchestratorHost::Orchestrator.PeerDiscovery.PeerDiscoveryOptions.AllowLoopbackRegistryForTests = true;
         var hosts = new List<IAsyncDisposable>();
         var spans = new ConcurrentQueue<Activity>();
         using var listener = new ActivityListener
@@ -157,12 +201,11 @@ public class PeerDiscoverySliceTests
             ActivityStopped = spans.Enqueue,
         };
         ActivitySource.AddActivityListener(listener);
+        await using var temporal = await WorkflowEnvironment.StartLocalAsync(TemporalOptions);
         try
         {
-            await using var temporal = await WorkflowEnvironment.StartLocalAsync(TemporalOptions);
             var target = temporal.Client.Connection.Options.TargetHost!;
             var specialistAddress = await StartSpecialistAsync(target, hosts);
-            await MapClusterHostAsync();
 
             var watcher = new SliceWatcher
             {
@@ -191,14 +234,16 @@ public class PeerDiscoverySliceTests
                 }
             }
 
-            Environment.SetEnvironmentVariable("AGENT_REGISTRY_URL", registryAddress.ToString());
+            Environment.SetEnvironmentVariable("AGENT_REGISTRY_URL", $"http://agent-registry.agent-registry-dev.svc.cluster.local:{registryAddress.Port}");
             Environment.SetEnvironmentVariable("SPECIALIST_URL", $"http://127.0.0.1:{ClosedPort()}");
             var orchestratorModel = OrchestratorModel();
+            var staticUrl = Environment.GetEnvironmentVariable("SPECIALIST_URL")!;
             var orchestrator = new ServiceHost<OrchestratorHost::Program>(builder =>
                 builder.ConfigureServices(services =>
                 {
                     services.RemoveAll<IModelClient>();
                     services.AddSingleton<IModelClient>(orchestratorModel);
+                    ClusterLoopback.RouteOrchestratorClients(services, staticUrl);
                 }));
             hosts.Add(orchestrator);
             using var client = new HttpClient { BaseAddress = orchestrator.StartAndGetAddress() };
@@ -213,54 +258,31 @@ public class PeerDiscoverySliceTests
             {
                 await host.DisposeAsync();
             }
-            await UnmapClusterHostAsync();
             RestoreEnv(saved);
-            OrchestratorHost::Orchestrator.PeerDiscovery.PeerDiscoveryOptions.AllowLoopbackRegistryForTests = false;
         }
-    }
-
-    private const string ClusterHost = "specialist.specialist-dev.svc.cluster.local";
-    private const string HostsMarker = "# fsb-peer-discovery-slice";
-
-    private static async Task MapClusterHostAsync()
-    {
-        if ((await File.ReadAllLinesAsync("/etc/hosts")).Any(l => l.Contains(HostsMarker, StringComparison.Ordinal)))
-        {
-            return;
-        }
-        await SudoAsync($"echo '127.0.0.1 {ClusterHost} {HostsMarker}' >> /etc/hosts");
-    }
-
-    private static Task UnmapClusterHostAsync() =>
-        SudoAsync($"sed -i '/{HostsMarker}/d' /etc/hosts");
-
-    private static async Task SudoAsync(string command)
-    {
-        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("sudo", ["-n", "sh", "-c", command]) { RedirectStandardError = true })!;
-        await process.WaitForExitAsync();
-        Assert.True(process.ExitCode == 0, "sudo failed: " + await process.StandardError.ReadToEndAsync());
     }
 
     [Fact]
     public async Task DelegatesViaStaticUrlWhenRegistryIsDown()
     {
         var saved = SaveEnv();
-        OrchestratorHost::Orchestrator.PeerDiscovery.PeerDiscoveryOptions.AllowLoopbackRegistryForTests = true;
         var hosts = new List<IAsyncDisposable>();
+        await using var temporal = await WorkflowEnvironment.StartLocalAsync(TemporalOptions);
         try
         {
-            await using var temporal = await WorkflowEnvironment.StartLocalAsync(TemporalOptions);
             var target = temporal.Client.Connection.Options.TargetHost!;
             var specialistAddress = await StartSpecialistAsync(target, hosts);
 
-            Environment.SetEnvironmentVariable("AGENT_REGISTRY_URL", $"http://127.0.0.1:{ClosedPort()}");
+            Environment.SetEnvironmentVariable("AGENT_REGISTRY_URL", $"http://agent-registry.agent-registry-dev.svc.cluster.local:{ClosedPort()}");
             Environment.SetEnvironmentVariable("SPECIALIST_URL", specialistAddress.ToString());
             var orchestratorModel = OrchestratorModel();
+            var staticUrl = Environment.GetEnvironmentVariable("SPECIALIST_URL")!;
             var orchestrator = new ServiceHost<OrchestratorHost::Program>(builder =>
                 builder.ConfigureServices(services =>
                 {
                     services.RemoveAll<IModelClient>();
                     services.AddSingleton<IModelClient>(orchestratorModel);
+                    ClusterLoopback.RouteOrchestratorClients(services, staticUrl);
                 }));
             hosts.Add(orchestrator);
             using var client = new HttpClient { BaseAddress = orchestrator.StartAndGetAddress() };
@@ -277,7 +299,6 @@ public class PeerDiscoverySliceTests
                 await host.DisposeAsync();
             }
             RestoreEnv(saved);
-            OrchestratorHost::Orchestrator.PeerDiscovery.PeerDiscoveryOptions.AllowLoopbackRegistryForTests = false;
         }
     }
 
