@@ -12,6 +12,12 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      MIN_LINE_COVERAGE: "88"
+      MIN_BRANCH_COVERAGE: "77"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,4 +28,31 @@ jobs:
       - run: dotnet restore
       - run: dotnet format --verify-no-changes
       - run: dotnet build -c Release --no-restore
-      - run: dotnet test -c Release --no-build --verbosity normal
+      - run: dotnet test -c Release --no-build --verbosity normal --collect "XPlat Code Coverage" --results-directory coverage
+      - uses: danielpalme/ReportGenerator-GitHub-Action@9535cb1281eb2ecd399e00e357c7edeaab0403a7 # v5.6.4
+        with:
+          reports: coverage/**/coverage.cobertura.xml
+          targetdir: coverage-report
+          reporttypes: MarkdownSummaryGithub;JsonSummary
+          filefilters: -**/obj/**
+      - run: cat coverage-report/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
+      - if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
+        with:
+          header: coverage
+          path: coverage-report/SummaryGithub.md
+      - name: Enforce coverage minimum
+        run: |
+          line=$(jq -r '.summary.linecoverage' coverage-report/Summary.json)
+          branch=$(jq -r '.summary.branchcoverage' coverage-report/Summary.json)
+          echo "Line coverage ${line}% (minimum ${MIN_LINE_COVERAGE}%), branch coverage ${branch}% (minimum ${MIN_BRANCH_COVERAGE}%)"
+          fail=0
+          if awk -v a="$line" -v m="$MIN_LINE_COVERAGE" 'BEGIN { exit !(a < m) }'; then
+            echo "::error::Line coverage ${line}% is below the ${MIN_LINE_COVERAGE}% minimum"
+            fail=1
+          fi
+          if awk -v a="$branch" -v m="$MIN_BRANCH_COVERAGE" 'BEGIN { exit !(a < m) }'; then
+            echo "::error::Branch coverage ${branch}% is below the ${MIN_BRANCH_COVERAGE}% minimum"
+            fail=1
+          fi
+          exit "$fail"
