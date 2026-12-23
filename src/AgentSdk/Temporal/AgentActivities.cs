@@ -1,5 +1,6 @@
 using AgentSdk.A2A;
 using AgentSdk.Contracts;
+using AgentSdk.Discovery;
 using AgentSdk.Mcp;
 using AgentSdk.Model;
 using AgentSdk.Sessions;
@@ -15,7 +16,7 @@ public sealed class AgentActivities
     private readonly IA2AClient _a2a;
     private readonly string _agentName;
     private readonly ToolPolicy _policy;
-    private readonly IReadOnlyDictionary<string, Uri> _peers;
+    private readonly IPeerResolver _peers;
     private readonly TimeSpan _pollInterval;
     private readonly ISessionStore? _sessionStore;
     private readonly SessionStoreOptions _sessionOptions;
@@ -26,7 +27,7 @@ public sealed class AgentActivities
         IA2AClient a2a,
         string agentName,
         ToolPolicy policy,
-        IReadOnlyDictionary<string, Uri>? peers = null,
+        IPeerResolver? peers = null,
         TimeSpan? pollInterval = null,
         ISessionStore? sessionStore = null,
         SessionStoreOptions? sessionOptions = null)
@@ -36,7 +37,7 @@ public sealed class AgentActivities
         _a2a = a2a;
         _agentName = agentName;
         _policy = policy;
-        _peers = peers ?? new Dictionary<string, Uri>();
+        _peers = peers ?? new StaticPeerResolver(new Dictionary<string, Uri>());
         _pollInterval = pollInterval ?? TimeSpan.FromSeconds(1);
         _sessionStore = sessionStore;
         _sessionOptions = sessionOptions ?? new SessionStoreOptions();
@@ -69,10 +70,12 @@ public sealed class AgentActivities
         }
 
         var peer = input.Delegation.Peer;
-        if (!_peers.TryGetValue(peer, out var url))
+        var ct = ActivityCancellationToken;
+        if (await _peers.ResolveAsync(peer, ct) is not PeerResolution.Found(var url, var source))
         {
             throw new UnknownPeerException(peer);
         }
+        System.Diagnostics.Activity.Current?.SetTag("agent.peer.source", source.ToString().ToLowerInvariant());
         if (input.RemainingTokens < 1 || input.RemainingTurns < 1)
         {
             throw new ApplicationFailureException(
@@ -101,7 +104,6 @@ public sealed class AgentActivities
             UserId = null,
         };
 
-        var ct = ActivityCancellationToken;
         try
         {
             var result = await _a2a.SendTaskAsync(url, child, ct);
@@ -166,4 +168,12 @@ public sealed class AgentActivities
 
     private static CancellationToken ActivityCancellationToken =>
         ActivityExecutionContext.HasCurrent ? ActivityExecutionContext.Current.CancellationToken : CancellationToken.None;
+}
+
+public sealed class StaticPeerResolver(IReadOnlyDictionary<string, Uri> peers) : IPeerResolver
+{
+    public ValueTask<PeerResolution> ResolveAsync(string peer, CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult<PeerResolution>(peers.TryGetValue(peer, out var url)
+            ? new PeerResolution.Found(url, PeerSource.Static)
+            : new PeerResolution.NotFound(peer));
 }
