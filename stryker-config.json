@@ -7,6 +7,7 @@
       "**/McpGateway/Program.cs",
       "**/AgentSdk/Contracts/ToolPolicyLoader.cs",
       "**/AgentSdk/Contracts/Contracts.cs",
+      "**/AgentSdk/Discovery/PeerUrl.cs",
       "**/AgentSdk/Temporal/AgentActivities.cs",
       "**/AgentSdk/Temporal/AgentRunWorkflow.cs",
       "**/AgentRegistry/KubernetesServiceWatcher.cs",
