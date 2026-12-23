@@ -198,4 +198,37 @@ public class StewardGatewayPolicyTests
         }
         Assert.Empty(host.Http.Requests);
     }
+
+    public static TheoryData<string> DuplicateEnvelopeBodies =>
+    [
+        Call("http_get").Replace("\"name\":\"http_get\"", "\"name\":\"http_get\",\"name\":\"github_comment_pr\""),
+        Call("http_get").Replace("\"name\":\"http_get\"", "\"name\":\"http_get\",\"Name\":\"github_comment_pr\""),
+        Call("http_get").Replace("\"name\":\"http_get\"", "\"Name\":\"github_comment_pr\",\"NAME\":\"http_get\""),
+        Call("http_get").Replace("\"method\":\"tools/call\"", "\"method\":\"tools/call\",\"method\":\"tools/list\""),
+        Call("http_get").Replace("\"method\":\"tools/call\"", "\"method\":\"tools/list\",\"Method\":\"tools/call\""),
+        Call("http_get").Replace("\"params\":{", "\"params\":{\"name\":\"github_comment_pr\"},\"params\":{"),
+        Call("http_get").Replace("\"params\":{", "\"params\":{\"name\":\"github_comment_pr\"},\"Params\":{"),
+    ];
+
+    [Theory]
+    [MemberData(nameof(DuplicateEnvelopeBodies))]
+    public async Task DuplicateEnvelopeKeysAreRejectedWith400(string body)
+    {
+        using var host = new Host();
+        foreach (var token in new[] { "specialist", "steward" })
+        {
+            var response = await host.Client.SendAsync(Rpc(body, token));
+            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, body + " -> " + (int)response.StatusCode);
+            Assert.Contains("invalid_json", await response.Content.ReadAsStringAsync());
+        }
+        Assert.Empty(host.Http.Requests);
+    }
+
+    [Fact]
+    public async Task SameKeyNameInDifferentObjectsIsAccepted()
+    {
+        using var host = new Host();
+        var response = await host.Client.SendAsync(Rpc(Call("osv_query", """{"ecosystem":"npm","name":"a","version":"1"}"""), "steward"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
 }

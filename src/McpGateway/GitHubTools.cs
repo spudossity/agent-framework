@@ -249,6 +249,10 @@ public sealed partial class GitHubTools(StewardUpstream upstream)
         {
             var root = $"/repos/{RepoPath(repo)}";
             var resolved = @ref;
+            if (resolved is not null && string.IsNullOrWhiteSpace(resolved))
+            {
+                return EmptyFile("invalid ref");
+            }
             if (string.IsNullOrEmpty(resolved))
             {
                 var meta = await upstream.GitHubAsync(HttpMethod.Get, root, null, true, cancellationToken);
@@ -361,7 +365,7 @@ public sealed partial class GitHubTools(StewardUpstream upstream)
         {
             return new CommentPrResult(null, null, repoError);
         }
-        if (string.IsNullOrEmpty(body))
+        if (string.IsNullOrWhiteSpace(body))
         {
             return new CommentPrResult(null, null, "comment body is empty");
         }
@@ -369,7 +373,13 @@ public sealed partial class GitHubTools(StewardUpstream upstream)
         {
             return new CommentPrResult(null, null, "comment body exceeds 16384 bytes");
         }
-        var response = await upstream.GitHubAsync(HttpMethod.Post, $"/repos/{RepoPath(repo)}/issues/{pr}/comments", JsonSerializer.Serialize(new { body }), false, cancellationToken);
+        var root = $"/repos/{RepoPath(repo)}";
+        var pull = await upstream.GitHubAsync(HttpMethod.Get, $"{root}/pulls/{pr}", null, true, cancellationToken);
+        if (StewardUpstream.ErrorFor(pull) is { } pullError)
+        {
+            return new CommentPrResult(null, null, pullError);
+        }
+        var response = await upstream.GitHubAsync(HttpMethod.Post, $"{root}/issues/{pr}/comments", JsonSerializer.Serialize(new { body }), false, cancellationToken);
         if (StewardUpstream.ErrorFor(response) is { } error)
         {
             return new CommentPrResult(null, null, error);

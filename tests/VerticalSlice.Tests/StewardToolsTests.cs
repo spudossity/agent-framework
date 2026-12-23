@@ -9,7 +9,7 @@ namespace VerticalSlice.Tests;
 
 public class StewardToolsTests
 {
-    private static string Pull(int number, string author, string headRef, string repo = "spudossity/gitops") =>
+    private static string Pull(int number, string author, string headRef) =>
         "{\"number\":" + number + ",\"title\":\"bump " + number + "\",\"draft\":false,\"updated_at\":\"2026-12-23T10:00:00Z\",\"user\":{\"login\":\"" + author + "\"},\"head\":{\"sha\":\"sha" + number + "\",\"ref\":\"" + headRef + "\"},\"base\":{\"ref\":\"main\"}}";
 
     private static HttpResponseMessage Pulls(string url, string gitops, string framework) =>
@@ -249,7 +249,7 @@ public class StewardToolsTests
     public async Task CommentPrPostsOnceAndReturnsIdAndUrl()
     {
         using var h = new StewardHarness();
-        h.Http.Respond = (seen, n) => seen.Method == HttpMethod.Post && seen.Url.EndsWith("/issues/4/comments", StringComparison.Ordinal)
+        h.Http.Respond = (seen, n) => StewardHarness.IsPull(seen) ? FakeUpstream.Json(HttpStatusCode.OK, "{}") : seen.Method == HttpMethod.Post && seen.Url.EndsWith("/issues/4/comments", StringComparison.Ordinal)
             ? FakeUpstream.Json(HttpStatusCode.Created, "{\"id\":555,\"html_url\":\"https://github.com/spudossity/gitops/pull/4#issuecomment-555\"}")
             : h.Default(seen, n);
 
@@ -281,7 +281,7 @@ public class StewardToolsTests
     public async Task CommentPrAcceptsExactly16KiB()
     {
         using var h = new StewardHarness();
-        h.Http.Respond = (seen, n) => seen.Url.EndsWith("/comments", StringComparison.Ordinal) ? FakeUpstream.Json(HttpStatusCode.Created, "{\"id\":1,\"html_url\":\"u\"}") : h.Default(seen, n);
+        h.Http.Respond = (seen, n) => StewardHarness.IsPull(seen) ? FakeUpstream.Json(HttpStatusCode.OK, "{}") : seen.Url.EndsWith("/comments", StringComparison.Ordinal) ? FakeUpstream.Json(HttpStatusCode.Created, "{\"id\":1,\"html_url\":\"u\"}") : h.Default(seen, n);
         Assert.Null((await h.Tools.CommentPr("spudossity/gitops", 4, new string('a', 16384))).Error);
     }
 
@@ -289,12 +289,12 @@ public class StewardToolsTests
     public async Task CommentPrNeverRetries()
     {
         using var h = new StewardHarness();
-        h.Http.Respond = (seen, n) => seen.Url.EndsWith("/comments", StringComparison.Ordinal) ? FakeUpstream.Json(HttpStatusCode.BadGateway, "{}") : h.Default(seen, n);
+        h.Http.Respond = (seen, n) => StewardHarness.IsPull(seen) ? FakeUpstream.Json(HttpStatusCode.OK, "{}") : seen.Url.EndsWith("/comments", StringComparison.Ordinal) ? FakeUpstream.Json(HttpStatusCode.BadGateway, "{}") : h.Default(seen, n);
         var result = await h.Tools.CommentPr("spudossity/gitops", 4, "note");
         Assert.Equal("upstream status 502", result.Error);
         Assert.Equal(1, h.Http.Requests.Count(r => r.Url.EndsWith("/comments", StringComparison.Ordinal)));
 
-        h.Http.Respond = (seen, n) => seen.Url.EndsWith("/comments", StringComparison.Ordinal) ? throw new HttpRequestException("boom") : h.Default(seen, n);
+        h.Http.Respond = (seen, n) => StewardHarness.IsPull(seen) ? FakeUpstream.Json(HttpStatusCode.OK, "{}") : seen.Url.EndsWith("/comments", StringComparison.Ordinal) ? throw new HttpRequestException("boom") : h.Default(seen, n);
         result = await h.Tools.CommentPr("spudossity/gitops", 4, "note");
         Assert.Equal("upstream request failed", result.Error);
         Assert.Equal(2, h.Http.Requests.Count(r => r.Url.EndsWith("/comments", StringComparison.Ordinal)));
@@ -402,5 +402,128 @@ public class StewardToolsTests
         await h.Tools.CommentPr("spudossity/gitops", 1, "n");
         await h.Tools.OsvQuery("npm", "a", "1");
         Assert.All(h.Http.Requests, r => Assert.True(r.Url.StartsWith("https://api.github.com/", StringComparison.Ordinal) || r.Url.StartsWith("https://api.osv.dev/", StringComparison.Ordinal), r.Url));
+    }
+
+    private static HttpResponseMessage Oversized() =>
+        new(HttpStatusCode.OK) { Content = new StringContent("{\"pad\":\"" + new string('a', 8 * 1024 * 1024 + 1) + "\"}", Encoding.UTF8, "application/json") };
+
+    [Fact]
+    public async Task OversizedGitHubResponseIsRejectedCleanly()
+    {
+        using var h = new StewardHarness();
+        h.Http.Respond = (seen, n) => seen.Url.Contains("/pulls?", StringComparison.Ordinal) ? Oversized() : h.Default(seen, n);
+        var list = await h.Tools.ListRenovatePrs("spudossity/gitops");
+        Assert.Equal("upstream request failed", list.Error);
+        Assert.Empty(list.Pulls);
+
+        h.Http.Respond = (seen, n) => seen.Url.Contains("/contents/", StringComparison.Ordinal) ? Oversized() : h.Default(seen, n);
+        Assert.Equal("upstream request failed", (await h.Tools.GetFile("spudossity/gitops", "a.txt", "main")).Error);
+    }
+
+    [Fact]
+    public async Task OversizedOsvResponseIsRejectedCleanly()
+    {
+        using var h = new StewardHarness();
+        h.Http.Respond = (seen, n) => seen.Url == "https://api.osv.dev/v1/query" ? Oversized() : h.Default(seen, n);
+        var result = await h.Tools.OsvQuery("npm", "a", "1");
+        Assert.Equal("upstream request failed", result.Error);
+        Assert.Empty(result.Vulns);
+    }
+
+    [Fact]
+    public async Task ResponseJustUnderTheCapIsAccepted()
+    {
+        using var h = new StewardHarness();
+        var pad = new string('a', 1024 * 1024);
+        h.Http.Respond = (seen, n) => seen.Url == "https://api.osv.dev/v1/query" ? FakeUpstream.Json(HttpStatusCode.OK, "{\"pad\":\"" + pad + "\",\"vulns\":[]}") : h.Default(seen, n);
+        Assert.Null((await h.Tools.OsvQuery("npm", "a", "1")).Error);
+    }
+
+    [Fact]
+    public async Task NullInstallationTokenFailsCleanly()
+    {
+        using var h = new StewardHarness();
+        h.Http.Respond = (seen, n) => seen.Url.Contains("/access_tokens", StringComparison.Ordinal)
+            ? FakeUpstream.Json(HttpStatusCode.Created, "{\"token\":null,\"expires_at\":\"2026-01-01T01:00:00Z\"}")
+            : h.Default(seen, n);
+        Assert.Equal("upstream request failed", (await h.Tools.ListRenovatePrs("spudossity/gitops")).Error);
+        Assert.Equal("upstream request failed", (await h.Tools.GetPr("spudossity/gitops", 1)).Error);
+        Assert.Equal("upstream request failed", (await h.Tools.CommentPr("spudossity/gitops", 1, "note")).Error);
+        Assert.DoesNotContain(h.Http.Requests, r => r.Url.Contains("/repos/", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("\"text\"")]
+    public async Task UnexpectedJsonShapesFailCleanly(string payload)
+    {
+        using var h = new StewardHarness();
+        h.Http.Respond = (seen, n) => seen.Url.Contains("/repos/", StringComparison.Ordinal) || seen.Url.Contains("/installation/repositories", StringComparison.Ordinal)
+            ? FakeUpstream.Json(HttpStatusCode.OK, payload)
+            : h.Default(seen, n);
+        Assert.Equal("upstream request failed", (await h.Tools.ListRenovatePrs()).Error);
+        Assert.Equal("upstream request failed", (await h.Tools.ListRenovatePrs("spudossity/gitops")).Error);
+        Assert.Equal("upstream request failed", (await h.Tools.GetPr("spudossity/gitops", 1)).Error);
+        Assert.Equal("upstream request failed", (await h.Tools.GetFile("spudossity/gitops", "a.txt", "main")).Error);
+        Assert.Equal("upstream request failed", (await h.Tools.GetFile("spudossity/gitops", "a.txt")).Error);
+
+        h.Http.Respond = (seen, n) => seen.Url == "https://api.osv.dev/v1/query" ? FakeUpstream.Json(HttpStatusCode.OK, payload) : h.Default(seen, n);
+        Assert.Equal("upstream request failed", (await h.Tools.OsvQuery("npm", "a", "1")).Error);
+    }
+
+    [Theory]
+    [InlineData("   ")]
+    [InlineData("\n\t")]
+    public async Task WhitespaceOnlyCommentBodyAndRefAreRejected(string blank)
+    {
+        using var h = new StewardHarness();
+        var comment = await h.Tools.CommentPr("spudossity/gitops", 4, blank);
+        Assert.Equal("comment body is empty", comment.Error);
+        var file = await h.Tools.GetFile("spudossity/gitops", "a.txt", blank);
+        Assert.Equal("invalid ref", file.Error);
+        Assert.DoesNotContain(h.Http.Requests, r => r.Url.Contains("/repos/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task CommentPrChecksTheNumberIsAPullRequestBeforePosting()
+    {
+        using var h = new StewardHarness();
+        h.Http.Respond = (seen, n) => seen.Url.EndsWith("/comments", StringComparison.Ordinal)
+            ? FakeUpstream.Json(HttpStatusCode.Created, "{\"id\":7,\"html_url\":\"u\"}")
+            : h.Default(seen, n);
+        var ok = await h.Tools.CommentPr("spudossity/gitops", 4, "note");
+        Assert.Null(ok.Error);
+        Assert.Equal(7, ok.Id);
+        var repoCalls = h.Http.Requests.Where(r => r.Url.Contains("/repos/", StringComparison.Ordinal)).Select(r => r.Method + " " + r.Url).ToList();
+        Assert.Equal(["GET https://api.github.com/repos/spudossity/gitops/pulls/4", "POST https://api.github.com/repos/spudossity/gitops/issues/4/comments"], repoCalls);
+
+        h.Http.Respond = (seen, n) => StewardHarness.IsPull(seen) ? FakeUpstream.Json(HttpStatusCode.NotFound, "{}")
+            : seen.Url.EndsWith("/comments", StringComparison.Ordinal) ? FakeUpstream.Json(HttpStatusCode.Created, "{\"id\":8,\"html_url\":\"u\"}")
+            : h.Default(seen, n);
+        var refused = await h.Tools.CommentPr("spudossity/gitops", 9, "note");
+        Assert.Equal("not_found", refused.Error);
+        Assert.Null(refused.Id);
+        Assert.Equal(1, h.Http.Requests.Count(r => r.Method == HttpMethod.Post && r.Url.EndsWith("/comments", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task CommentPr401EvictsTheCachedToken()
+    {
+        using var h = new StewardHarness();
+        h.Http.Respond = (seen, n) => seen.Url.EndsWith("/comments", StringComparison.Ordinal) && seen.Authorization == StewardHarness.Token1
+            ? FakeUpstream.Json(HttpStatusCode.Unauthorized, "{}")
+            : seen.Url.EndsWith("/comments", StringComparison.Ordinal) ? FakeUpstream.Json(HttpStatusCode.Created, "{\"id\":1,\"html_url\":\"u\"}")
+            : h.Default(seen, n);
+
+        var denied = await h.Tools.CommentPr("spudossity/gitops", 4, "note");
+        Assert.Equal("upstream status 401", denied.Error);
+        Assert.Equal(1, h.Http.Requests.Count(r => r.Method == HttpMethod.Post && r.Url.EndsWith("/comments", StringComparison.Ordinal)));
+        Assert.Equal(1, h.Http.Mints);
+
+        var next = await h.Tools.CommentPr("spudossity/gitops", 4, "note");
+        Assert.Null(next.Error);
+        Assert.Equal(2, h.Http.Mints);
+        Assert.Equal(StewardHarness.Token2, h.Http.Requests.Last(r => r.Url.EndsWith("/comments", StringComparison.Ordinal)).Authorization);
     }
 }

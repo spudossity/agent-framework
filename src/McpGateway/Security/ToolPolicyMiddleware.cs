@@ -99,7 +99,7 @@ public sealed class ToolPolicyMiddleware(RequestDelegate next, ToolPolicyEnforce
             switch (reader.TokenType)
             {
                 case JsonTokenType.StartObject:
-                    objects.Push([]);
+                    objects.Push(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                     break;
                 case JsonTokenType.StartArray:
                     objects.Push(null);
@@ -110,7 +110,7 @@ public sealed class ToolPolicyMiddleware(RequestDelegate next, ToolPolicyEnforce
                     break;
                 case JsonTokenType.PropertyName:
                     var name = reader.GetString()!;
-                    if (!objects.Peek()!.Add(name) && name == "name")
+                    if (!objects.Peek()!.Add(name) && name.ToLowerInvariant() is "name" or "method" or "params")
                     {
                         throw new JsonException("duplicate name key");
                     }

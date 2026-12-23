@@ -29,6 +29,7 @@ public sealed class StewardUpstream : IDisposable
     private static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan RefreshBefore = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan RepositoriesTtl = TimeSpan.FromMinutes(5);
+    private const int MaxResponseBytes = 8 * 1024 * 1024;
 
     private readonly HttpClient _http;
     private readonly TimeProvider _time;
@@ -89,7 +90,15 @@ public sealed class StewardUpstream : IDisposable
             return error!;
         }
         var response = await SendAsync(method, GitHub + path, token, json, retry, cancellationToken);
-        if (response.Status != 401 || !retry)
+        if (response.Status != 401)
+        {
+            return response;
+        }
+        if (_token?.Value == token)
+        {
+            _token = null;
+        }
+        if (!retry)
         {
             return response;
         }
@@ -160,7 +169,11 @@ public sealed class StewardUpstream : IDisposable
                 return (null, response.Status is null ? response : Failed($"upstream status {response.Status}"));
             }
             using var doc = JsonDocument.Parse(response.Body);
-            var token = doc.RootElement.GetProperty("token").GetString()!;
+            var token = doc.RootElement.GetProperty("token").GetString();
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                return (null, Failed(RequestFailed));
+            }
             var expires = doc.RootElement.GetProperty("expires_at").GetDateTimeOffset();
             _token = new Cached<string>(token, expires - RefreshBefore);
             return (token, null);
@@ -209,13 +222,16 @@ public sealed class StewardUpstream : IDisposable
                     request.Content = new StringContent(json, Encoding.UTF8, "application/json");
                 }
                 Telemetry.Inject(request);
-                using var response = await _http.SendAsync(request, attemptCts.Token);
+                using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
                 var status = (int)response.StatusCode;
                 if (attempt + 1 < attempts && response.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
                 {
                     continue;
                 }
-                var body = await response.Content.ReadAsStringAsync(attemptCts.Token);
+                if (await ReadCappedAsync(response.Content, attemptCts.Token) is not { } body)
+                {
+                    return Failed(RequestFailed);
+                }
                 var hasNext = response.Headers.TryGetValues("Link", out var links) && links.Any(l => l.Contains("rel=\"next\"", StringComparison.Ordinal));
                 return new UpstreamResponse(status, body, hasNext, null);
             }
@@ -227,6 +243,23 @@ public sealed class StewardUpstream : IDisposable
                 }
             }
         }
+    }
+
+    private static async Task<string?> ReadCappedAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            if (buffer.Length + read > MaxResponseBytes)
+            {
+                return null;
+            }
+            buffer.Write(chunk, 0, read);
+        }
+        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
     }
 
     internal static UpstreamResponse Failed(string error) => new(null, "", false, error);

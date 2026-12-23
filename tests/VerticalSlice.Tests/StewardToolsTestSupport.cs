@@ -72,12 +72,19 @@ internal sealed class StewardHarness : IDisposable
             var expires = Time.GetUtcNow().AddHours(1).ToString("O");
             return FakeUpstream.Json(HttpStatusCode.Created, "{\"token\":\"" + token + "\",\"expires_at\":\"" + expires + "\"}");
         }
+        if (IsPull(seen))
+        {
+            return FakeUpstream.Json(HttpStatusCode.OK, "{\"number\":1}");
+        }
         if (seen.Url.Contains("/installation/repositories", StringComparison.Ordinal))
         {
             return FakeUpstream.Json(HttpStatusCode.OK, "{\"repositories\":[" + string.Join(',', Installed.Select(r => "{\"full_name\":\"" + r + "\"}")) + "]}");
         }
         return FakeUpstream.Json(HttpStatusCode.NotFound, "{}");
     }
+
+    public static bool IsPull(UpstreamSeen seen) =>
+        seen.Method == HttpMethod.Get && System.Text.RegularExpressions.Regex.IsMatch(seen.Url, @"/repos/[^/]+/[^/]+/pulls/[0-9]+$");
 
     public void Dispose() => Upstream.Dispose();
 }
