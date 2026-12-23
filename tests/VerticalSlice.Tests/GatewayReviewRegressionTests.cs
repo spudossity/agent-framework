@@ -2,6 +2,7 @@ extern alias McpGatewayHost;
 
 using System.Net;
 using System.Text;
+using AgentSdk.Kubernetes;
 using McpGatewayHost::McpGateway.Security;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -113,5 +114,47 @@ public class GatewayTlsNameCheckTests
     [InlineData(System.Net.Security.SslPolicyErrors.RemoteCertificateNameMismatch, true)]
     [InlineData(System.Net.Security.SslPolicyErrors.RemoteCertificateNotAvailable, true)]
     public void GatewayRejectsHostnameErrors(System.Net.Security.SslPolicyErrors errors, bool expected) =>
-        Assert.Equal(expected, KubernetesTokenReviewer.HasNameError(errors));
+        Assert.Equal(expected, InClusterKubernetesClient.HasNameError(errors));
+}
+
+public sealed class ReviewerTokenHeaderTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("reviewer-token-").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    [Fact]
+    public async Task ReviewerSendsNoAuthorizationHeaderWhenTokenFileIsMissing()
+    {
+        var handler = new RecordingKubeHandler("""{"status":{"authenticated":false}}""");
+        using var reviewer = new KubernetesTokenReviewer(new Uri("https://kubernetes.test"), Path.Combine(_dir, "missing"), "mcp-gateway", handler, TimeProvider.System);
+
+        await reviewer.ReviewAsync("caller", CancellationToken.None);
+
+        Assert.Null(Assert.Single(handler.Authorization));
+    }
+
+    [Fact]
+    public async Task ReviewerSendsTokenFileAsBearerToken()
+    {
+        var path = Path.Combine(_dir, "token");
+        await File.WriteAllTextAsync(path, "sa-token\n");
+        var handler = new RecordingKubeHandler("""{"status":{"authenticated":false}}""");
+        using var reviewer = new KubernetesTokenReviewer(new Uri("https://kubernetes.test"), path, "mcp-gateway", handler, TimeProvider.System);
+
+        await reviewer.ReviewAsync("caller", CancellationToken.None);
+
+        Assert.Equal("Bearer sa-token", Assert.Single(handler.Authorization));
+    }
+}
+
+internal sealed class RecordingKubeHandler(string body) : HttpMessageHandler
+{
+    public List<string?> Authorization { get; } = [];
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Authorization.Add(request.Headers.Authorization?.ToString());
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+    }
 }
