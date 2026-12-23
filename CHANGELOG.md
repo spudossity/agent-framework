@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1](https://github.com/spudossity/agent-framework/compare/v0.1.0...v0.1.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **mcp-gateway:** fail closed on unparsable MCP bodies and enforce tool policy in the call-tool pipeline ([#48](https://github.com/spudossity/agent-framework/issues/48)) ([8ef4d08](https://github.com/spudossity/agent-framework/commit/8ef4d08e1f4e9172b6cba7bc073b7ead7b00313b))
+* **sdk:** scope projected mcp-gateway token to the gateway endpoint ([#46](https://github.com/spudossity/agent-framework/issues/46)) ([3eee163](https://github.com/spudossity/agent-framework/commit/3eee1630e151ef434da50702245a9253f7d1064a))
+
 ## 0.1.0 (2026-12-22)
 
 
