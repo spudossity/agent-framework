@@ -24,6 +24,7 @@ public static class Telemetry
     public const string ApprovalCallId = "agent.approval.call_id";
     public const string ApprovalApprover = "agent.approval.approver";
     public const string K8sNamespaceName = "k8s.namespace.name";
+    public const string PeerSource = "agent.peer.source";
 
     public static ActivitySource Source { get; } = new(SourceName);
 

@@ -31,7 +31,7 @@ internal sealed class HangingHandler : HttpMessageHandler
 public class RegistrySecurityRegressionTests
 {
     private static string CardJson(string name) =>
-        $$$"""{"name":"{{{name}}}","url":"http://x","version":"1","extensions":{"task_queue":"q"}}""";
+        $$$"""{"name":"{{{name}}}","url":"http://specialist.specialist-dev.svc.cluster.local","version":"1","extensions":{"task_queue":"q"}}""";
 
     [Fact]
     public async Task CardFetcherDoesNotFollowRedirects()
@@ -339,4 +339,34 @@ public class TlsNameCheckTests
     [InlineData(System.Net.Security.SslPolicyErrors.RemoteCertificateNotAvailable, true)]
     public void RegistryRejectsHostnameErrors(System.Net.Security.SslPolicyErrors errors, bool expected) =>
         Assert.Equal(expected, KubernetesServiceWatcher.HasNameError(errors));
+}
+
+public class CardUrlPolicyTests
+{
+    private static AgentCardFetcher FetcherReturning(string url) =>
+        new(new HttpClient(new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(new { name = "specialist", url, version = "1", extensions = new { task_queue = "q" } }),
+                Encoding.UTF8,
+                "application/json"),
+        })));
+
+    [Theory]
+    [InlineData("file:///etc/passwd")]
+    [InlineData("specialist:8080")]
+    [InlineData("https://evil.example.com/a2a")]
+    [InlineData("http://specialist:8080")]
+    public async Task CardFetcherRejectsDisallowedCardUrl(string url)
+    {
+        Assert.Null(await FetcherReturning(url).FetchAsync(new Uri("http://agent.ns.svc/card"), CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("http://specialist.specialist-dev.svc.cluster.local")]
+    [InlineData("https://specialist.specialist-dev.svc.cluster.local:8443")]
+    public async Task CardFetcherAcceptsClusterCardUrl(string url)
+    {
+        Assert.Equal(url, (await FetcherReturning(url).FetchAsync(new Uri("http://agent.ns.svc/card"), CancellationToken.None))!.Url);
+    }
 }

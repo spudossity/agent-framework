@@ -67,7 +67,7 @@ public class DelegationTests
 {
     private static AgentActivities Activities(FakeA2A a2a, ToolPolicy? policy = null) =>
         new(new UnusedModel(), new UnusedMcp(), a2a, "orchestrator", policy ?? TestData.Policy,
-            new Dictionary<string, Uri> { ["specialist"] = new Uri(TestData.PeerUrl) }, TimeSpan.Zero);
+            new StaticPeerResolver(new Dictionary<string, Uri> { ["specialist"] = new Uri(TestData.PeerUrl) }), TimeSpan.Zero);
 
     private static DelegateActivityInput Input(string peer = "specialist", int remainingTokens = 100, int remainingTurns = 3, int? childDeadline = null, int? parentDeadline = null)
     {

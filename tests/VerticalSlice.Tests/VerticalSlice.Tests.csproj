@@ -16,6 +16,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/AgentSdk/AgentSdk.csproj" />
+    <ProjectReference Include="../../src/AgentRegistry/AgentRegistry.csproj" />
     <ProjectReference Include="../../src/Orchestrator/Orchestrator.csproj" Aliases="OrchestratorHost" />
     <ProjectReference Include="../../src/Specialist/Specialist.csproj" Aliases="SpecialistHost" />
     <ProjectReference Include="../../src/ClusterMeta/ClusterMeta.csproj" Aliases="ClusterMetaHost" />
