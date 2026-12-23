@@ -1,0 +1,21 @@
+name: OTel Export
+
+on:
+  workflow_run:
+    workflows: ["build-push", "ci", "Claude", "mutation", "Release"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  export:
+    if: github.event.workflow_run.event != 'pull_request_target' && github.event.workflow_run.head_repository.full_name == github.repository
+    permissions:
+      actions: read
+      contents: read
+    uses: spudossity/actions/.github/workflows/otel-export.yml@923eb2bd01388f7ccd6f96944c25a7e630415cd9  # v0.6.0
+    with:
+      run-id: ${{ github.event.workflow_run.id }}
+    secrets:
+      OTLP_ENDPOINT: ${{ secrets.OTLP_ENDPOINT }}
+      OTLP_HEADERS: ${{ secrets.OTLP_HEADERS }}
