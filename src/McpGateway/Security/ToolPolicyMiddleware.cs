@@ -90,8 +90,38 @@ public sealed class ToolPolicyMiddleware(RequestDelegate next, ToolPolicyEnforce
         return buffer;
     }
 
+    private static void RejectDuplicateNames(ReadOnlySpan<byte> body)
+    {
+        var reader = new Utf8JsonReader(body);
+        var objects = new Stack<HashSet<string>?>();
+        while (reader.Read())
+        {
+            switch (reader.TokenType)
+            {
+                case JsonTokenType.StartObject:
+                    objects.Push(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                    break;
+                case JsonTokenType.StartArray:
+                    objects.Push(null);
+                    break;
+                case JsonTokenType.EndObject:
+                case JsonTokenType.EndArray:
+                    objects.Pop();
+                    break;
+                case JsonTokenType.PropertyName:
+                    var name = reader.GetString()!;
+                    if (!objects.Peek()!.Add(name) && name.ToLowerInvariant() is "name" or "method" or "params")
+                    {
+                        throw new JsonException("duplicate name key");
+                    }
+                    break;
+            }
+        }
+    }
+
     private static List<string> CalledTools(ReadOnlyMemory<byte> body)
     {
+        RejectDuplicateNames(body.Span);
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
         var messages = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToList() : [root];
