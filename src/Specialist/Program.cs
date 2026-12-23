@@ -47,7 +47,7 @@ builder.Services.AddSingleton<IMcpToolClient>(_ => new McpToolClient(
     servers,
     policy,
     AgentName,
-    new HttpClient(new ProjectedTokenHandler(tokenPath: tokenPath) { InnerHandler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) } })));
+    new HttpClient(new ProjectedTokenHandler(tokenPath: tokenPath, gateway: servers["mcp-gateway"]) { InnerHandler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) } })));
 builder.Services.AddSingleton<IA2AClient>(_ => new A2AClient(new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })));
 builder.Services.AddSingleton(sp => new AgentActivities(
     sp.GetRequiredService<IModelClient>(),
