@@ -12,9 +12,6 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
     env:
       MIN_LINE_COVERAGE: "88"
       MIN_BRANCH_COVERAGE: "77"
@@ -36,23 +33,46 @@ jobs:
           reporttypes: MarkdownSummaryGithub;JsonSummary
           filefilters: -**/obj/**
       - run: cat coverage-report/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
-      - if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          header: coverage
+          name: coverage-summary
           path: coverage-report/SummaryGithub.md
+          retention-days: 7
       - name: Enforce coverage minimum
         run: |
-          line=$(jq -r '.summary.linecoverage' coverage-report/Summary.json)
-          branch=$(jq -r '.summary.branchcoverage' coverage-report/Summary.json)
+          line=$(jq -r '.summary.linecoverage // empty' coverage-report/Summary.json)
+          branch=$(jq -r '.summary.branchcoverage // empty' coverage-report/Summary.json)
+          number='^[0-9]+(\.[0-9]+)?$'
+          if [[ ! "$line" =~ $number || ! "$branch" =~ $number ]]; then
+            echo "::error::Coverage is missing or not a number (line '${line}', branch '${branch}')"
+            exit 1
+          fi
           echo "Line coverage ${line}% (minimum ${MIN_LINE_COVERAGE}%), branch coverage ${branch}% (minimum ${MIN_BRANCH_COVERAGE}%)"
           fail=0
-          if awk -v a="$line" -v m="$MIN_LINE_COVERAGE" 'BEGIN { exit !(a < m) }'; then
+          if awk -v a="$line" -v m="$MIN_LINE_COVERAGE" 'BEGIN { exit !(a + 0 < m + 0) }'; then
             echo "::error::Line coverage ${line}% is below the ${MIN_LINE_COVERAGE}% minimum"
             fail=1
           fi
-          if awk -v a="$branch" -v m="$MIN_BRANCH_COVERAGE" 'BEGIN { exit !(a < m) }'; then
+          if awk -v a="$branch" -v m="$MIN_BRANCH_COVERAGE" 'BEGIN { exit !(a + 0 < m + 0) }'; then
             echo "::error::Branch coverage ${branch}% is below the ${MIN_BRANCH_COVERAGE}% minimum"
             fail=1
           fi
           exit "$fail"
+
+  coverage-comment:
+    needs: check
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-summary
+      - uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
+        with:
+          header: coverage
+          path: SummaryGithub.md
