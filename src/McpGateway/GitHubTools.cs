@@ -91,11 +91,15 @@ public sealed partial class GitHubTools(StewardUpstream upstream)
     public const int MaxCommentBytes = 16 * 1024;
     private const string RenovateAuthor = "spudossity-renovate[bot]";
 
+    private const string NotRenovatePr = "not_renovate_pr";
+
+    private static bool IsRenovatePr(JsonElement pr) => Login(pr) == RenovateAuthor;
+
     [GeneratedRegex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")]
     private static partial Regex RepoPattern();
 
     [McpServerTool(Name = "github_list_renovate_prs", ReadOnly = true)]
-    [Description("Lists open Renovate pull requests in one installed repo, or in every repo the dependency-steward App is installed on when repo is omitted.")]
+    [Description("Lists open pull requests authored by spudossity-renovate[bot] in one installed repo, or in every repo the dependency-steward App is installed on when repo is omitted.")]
     public async Task<ListRenovatePrsResult> ListRenovatePrs(string? repo = null, CancellationToken cancellationToken = default)
     {
         if (!upstream.Configured)
@@ -139,10 +143,9 @@ public sealed partial class GitHubTools(StewardUpstream upstream)
                 foreach (var pr in doc.RootElement.EnumerateArray())
                 {
                     var author = Login(pr);
-                    var headRef = Str(pr.GetProperty("head"), "ref");
-                    if (author == RenovateAuthor || headRef.StartsWith("renovate/", StringComparison.Ordinal))
+                    if (IsRenovatePr(pr))
                     {
-                        pulls.Add(new PullSummary(name, pr.GetProperty("number").GetInt32(), Str(pr, "title"), Str(pr.GetProperty("head"), "sha"), headRef, author, Bool(pr, "draft"), pr.GetProperty("updated_at").GetDateTimeOffset()));
+                        pulls.Add(new PullSummary(name, pr.GetProperty("number").GetInt32(), Str(pr, "title"), Str(pr.GetProperty("head"), "sha"), Str(pr.GetProperty("head"), "ref"), author, Bool(pr, "draft"), pr.GetProperty("updated_at").GetDateTimeOffset()));
                     }
                 }
             }
@@ -358,7 +361,7 @@ public sealed partial class GitHubTools(StewardUpstream upstream)
     }
 
     [McpServerTool(Name = "github_comment_pr", ReadOnly = false)]
-    [Description("Posts one issue comment on a pull request in an installed repo. The body must be non-empty and at most 16384 UTF-8 bytes.")]
+    [Description("Posts one issue comment on an open pull request authored by spudossity-renovate[bot] in an installed repo, and refuses every other pull request. The body must be non-empty and at most 16384 UTF-8 bytes.")]
     public async Task<CommentPrResult> CommentPr(string repo, int pr, string body, CancellationToken cancellationToken = default)
     {
         if (await CheckRepoAsync(repo, cancellationToken) is { } repoError)
@@ -378,6 +381,22 @@ public sealed partial class GitHubTools(StewardUpstream upstream)
         if (StewardUpstream.ErrorFor(pull) is { } pullError)
         {
             return new CommentPrResult(null, null, pullError);
+        }
+        try
+        {
+            using var pullDoc = JsonDocument.Parse(pull.Body);
+            if (!IsRenovatePr(pullDoc.RootElement))
+            {
+                return new CommentPrResult(null, null, NotRenovatePr);
+            }
+            if (Str(pullDoc.RootElement, "state") != "open")
+            {
+                return new CommentPrResult(null, null, "not_open");
+            }
+        }
+        catch (Exception ex) when (IsBadPayload(ex))
+        {
+            return new CommentPrResult(null, null, StewardUpstream.RequestFailed);
         }
         var response = await upstream.GitHubAsync(HttpMethod.Post, $"{root}/issues/{pr}/comments", JsonSerializer.Serialize(new { body }), false, cancellationToken);
         if (StewardUpstream.ErrorFor(response) is { } error)
