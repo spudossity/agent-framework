@@ -8,7 +8,6 @@ namespace McpGateway.Security;
 
 public sealed class KubernetesTokenReviewer : ITokenReviewer, IDisposable
 {
-    public const string ServiceAccountDirectory = "/var/run/secrets/kubernetes.io/serviceaccount";
     public const string AudienceVariable = "MCP_GATEWAY_TOKEN_AUDIENCE";
     public const string DefaultAudience = "mcp-gateway";
     public static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(60);

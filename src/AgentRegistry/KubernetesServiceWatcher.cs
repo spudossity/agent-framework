@@ -9,8 +9,6 @@ namespace AgentRegistry;
 
 public sealed class KubernetesServiceWatcher : IKubernetesServiceWatcher, IDisposable
 {
-    public const string ServiceAccountDirectory = "/var/run/secrets/kubernetes.io/serviceaccount";
-
     private readonly HttpClient _http;
     private readonly Uri _apiBase;
     private readonly string _tokenPath;
