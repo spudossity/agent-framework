@@ -105,7 +105,7 @@ public sealed class KubernetesServiceWatcher : IKubernetesServiceWatcher, IDispo
             {
                 parsed = ServiceWatchEventType.Deleted;
             }
-            if (ParseServiceForEvent(obj) is { } service)
+            if (ParseService(obj, allowExternalName: true) is { } service)
             {
                 yield return new ServiceWatchEvent(parsed, service);
             }
@@ -134,7 +134,7 @@ public sealed class KubernetesServiceWatcher : IKubernetesServiceWatcher, IDispo
         return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
     }
 
-    internal static DiscoveredService? ParseService(JsonElement item)
+    internal static DiscoveredService? ParseService(JsonElement item, bool allowExternalName = false)
     {
         if (!item.TryGetProperty("metadata", out var metadata))
         {
@@ -142,31 +142,13 @@ public sealed class KubernetesServiceWatcher : IKubernetesServiceWatcher, IDispo
         }
         var name = metadata.TryGetProperty("name", out var n) ? n.GetString() : null;
         var ns = metadata.TryGetProperty("namespace", out var nsElement) ? nsElement.GetString() : null;
-        if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(ns) || IsExternalName(item))
+        var externalName = IsExternalName(item);
+        if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(ns) || (externalName && !allowExternalName))
         {
             return null;
         }
-        var rv = metadata.TryGetProperty("resourceVersion", out var rvElement) ? rvElement.GetString() ?? "" : "";
-        return new DiscoveredService(ns, name, CardUri(ns, name, item), rv);
-    }
-
-    private static DiscoveredService? ParseServiceForEvent(JsonElement item)
-    {
-        if (!IsExternalName(item))
-        {
-            return ParseService(item);
-        }
-        if (!item.TryGetProperty("metadata", out var metadata))
-        {
-            return null;
-        }
-        var name = metadata.TryGetProperty("name", out var n) ? n.GetString() : null;
-        var ns = metadata.TryGetProperty("namespace", out var nsElement) ? nsElement.GetString() : null;
-        if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(ns))
-        {
-            return null;
-        }
-        var rv = metadata.TryGetProperty("resourceVersion", out var rvElement) && rvElement.ValueKind == JsonValueKind.String
+        var rv = metadata.TryGetProperty("resourceVersion", out var rvElement)
+            && (!allowExternalName || !externalName || rvElement.ValueKind == JsonValueKind.String)
             ? rvElement.GetString() ?? ""
             : "";
         return new DiscoveredService(ns, name, CardUri(ns, name, item), rv);
