@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/spudossity/agent-framework/compare/v0.2.0...v0.3.0) (2026-12-23)
+
+
+### Features
+
+* **dependency-steward:** add A2A agent with triage_renovate_prs and check_acr_mirrors ([#74](https://github.com/spudossity/agent-framework/issues/74)) ([53ffced](https://github.com/spudossity/agent-framework/commit/53ffced425230a1acdf28106e21210a08eee6013))
+* **mcp-gateway:** add GitHub and OSV tools for the dependency steward ([#63](https://github.com/spudossity/agent-framework/issues/63)) ([b552793](https://github.com/spudossity/agent-framework/commit/b55279329356c92385a5d1967f6dd567291803ea))
+
 ## [0.2.0](https://github.com/spudossity/agent-framework/compare/v0.1.1...v0.2.0) (2026-12-23)
 
 
