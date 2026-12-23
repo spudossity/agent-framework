@@ -130,8 +130,8 @@ public sealed partial class AgentRegistrySyncService(
         {
             Volatile.Write(ref _resourceVersion, list.ResourceVersion);
         }
-        _initialSync.TrySetResult();
         Interlocked.Exchange(ref _syncCompleted, new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+        _initialSync.TrySetResult();
     }
 
     private void AdvanceResourceVersion(string candidate)
@@ -185,9 +185,7 @@ public sealed partial class AgentRegistrySyncService(
             _tracked[service.Key] = service;
             touched[service.Key] = service;
         }
-        await Task.WhenAll(touched.Values
-            .Where(s => _tracked.TryGetValue(s.Key, out var current) && ReferenceEquals(current, s))
-            .Select(s => RefreshAsync(s, cancellationToken)));
+        await Task.WhenAll(touched.Values.Select(s => RefreshAsync(s, cancellationToken)));
         return relist;
     }
 
@@ -245,19 +243,22 @@ public sealed partial class AgentRegistrySyncService(
         }
         while (!stoppingToken.IsCancellationRequested)
         {
-            var synced = Volatile.Read(ref _syncCompleted).Task;
+            var syncedBeforeWatch = Volatile.Read(ref _syncCompleted).Task;
+            Task? synced = null;
             var restartAfterRelist = false;
             var goneSeen = false;
             try
             {
                 await foreach (var evt in watcher.WatchAsync(options.LabelSelector, Volatile.Read(ref _resourceVersion), stoppingToken))
                 {
-                    await _events.Writer.WriteAsync(evt, stoppingToken);
                     if (evt.Type == ServiceWatchEventType.Gone)
                     {
+                        synced = Volatile.Read(ref _syncCompleted).Task;
+                        await _events.Writer.WriteAsync(evt, stoppingToken);
                         goneSeen = true;
                         break;
                     }
+                    await _events.Writer.WriteAsync(evt, stoppingToken);
                 }
                 restartAfterRelist = true;
             }
@@ -270,11 +271,12 @@ public sealed partial class AgentRegistrySyncService(
             {
                 if (!goneSeen)
                 {
+                    synced = Volatile.Read(ref _syncCompleted).Task;
                     _events.Writer.TryWrite(new ServiceWatchEvent(ServiceWatchEventType.Gone, null));
                 }
                 try
                 {
-                    await synced.WaitAsync(stoppingToken);
+                    await synced!.WaitAsync(stoppingToken);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -283,7 +285,7 @@ public sealed partial class AgentRegistrySyncService(
             }
             await DelayAsync(backoff, stoppingToken);
             backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 30));
-            if (synced.IsCompleted)
+            if (synced is { IsCompleted: true } || syncedBeforeWatch.IsCompleted)
             {
                 backoff = TimeSpan.FromSeconds(1);
             }

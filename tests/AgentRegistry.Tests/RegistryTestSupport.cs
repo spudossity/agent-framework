@@ -84,7 +84,7 @@ internal sealed class ManualTimeProvider : TimeProvider
 
 internal sealed class FakeWatcher : IKubernetesServiceWatcher
 {
-    private readonly Channel<ServiceWatchEvent> _events = Channel.CreateUnbounded<ServiceWatchEvent>();
+    private Channel<ServiceWatchEvent> _events = Channel.CreateUnbounded<ServiceWatchEvent>();
 
     public ServiceList Current { get; set; } = new([], "1");
 
@@ -113,6 +113,13 @@ internal sealed class FakeWatcher : IKubernetesServiceWatcher
     public void Push(ServiceWatchEventType type, DiscoveredService? service) =>
         _events.Writer.TryWrite(new ServiceWatchEvent(type, service));
 
+    public void EndWatch()
+    {
+        var ended = _events;
+        _events = Channel.CreateUnbounded<ServiceWatchEvent>();
+        ended.Writer.TryComplete();
+    }
+
     public async IAsyncEnumerable<ServiceWatchEvent> WatchAsync(
         string labelSelector,
         string resourceVersion,
@@ -127,7 +134,8 @@ internal sealed class FakeWatcher : IKubernetesServiceWatcher
             yield return new ServiceWatchEvent(ServiceWatchEventType.Gone, null);
             yield break;
         }
-        await foreach (var evt in _events.Reader.ReadAllAsync(cancellationToken))
+        var events = _events;
+        await foreach (var evt in events.Reader.ReadAllAsync(cancellationToken))
         {
             yield return evt;
         }

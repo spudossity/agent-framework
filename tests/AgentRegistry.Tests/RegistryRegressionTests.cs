@@ -99,13 +99,20 @@ public class RegistrySyncRegressionTests
         host.Watcher.GoneOnWatch = true;
         var client = host.CreateClient();
         await Eventually.UntilAsync(() => client.GetAsync("/readyz"), r => r.StatusCode == HttpStatusCode.OK);
-        await Task.Delay(3000);
-        int watches;
-        lock (host.Watcher.WatchVersions)
+        await Eventually.UntilAsync(() => Task.FromResult(WatchCount(host)), n => n >= 1);
+        Assert.Equal(1, WatchCount(host));
+
+        for (var step = 1; step <= 4; step++)
         {
-            watches = host.Watcher.WatchVersions.Count;
+            host.Time.Advance(TimeSpan.FromMilliseconds(999));
+            await Task.Delay(150);
+            Assert.Equal(step, WatchCount(host));
+
+            host.Time.Advance(TimeSpan.FromMilliseconds(1));
+            await Eventually.UntilAsync(() => Task.FromResult(WatchCount(host)), n => n > step);
+            await Task.Delay(150);
+            Assert.Equal(step + 1, WatchCount(host));
         }
-        Assert.InRange(watches, 1, 6);
     }
 
     [Fact]
@@ -120,7 +127,7 @@ public class RegistrySyncRegressionTests
 
         host.Fetcher.Cards[Cards.Host("specialist-dev", "specialist")] = Cards.Card("specialist", "s");
         host.Watcher.Push(ServiceWatchEventType.Added, Cards.Service("specialist-dev", "specialist", "42"));
-        await Eventually.UntilAsync(() => client.GetAsync("/agents"), r => r.StatusCode == HttpStatusCode.OK);
+        await Eventually.UntilAsync(() => Agents(client), a => a.Count == 1);
         host.Watcher.Push(ServiceWatchEventType.Gone, null);
         for (var i = 0; i < 100 && WatchCount(host) < 2; i++)
         {
@@ -128,7 +135,6 @@ public class RegistrySyncRegressionTests
             await Task.Delay(25);
         }
         Assert.True(WatchCount(host) >= 2, "watch did not restart after relist");
-        await Task.Delay(1500);
         lock (host.Watcher.WatchVersions)
         {
             Assert.Contains("42", host.Watcher.WatchVersions);
@@ -154,7 +160,7 @@ public class RegistrySyncRegressionTests
 
         host.Fetcher.Cards[Cards.Host("specialist-dev", "specialist")] = Cards.Card("specialist", "s");
         host.Watcher.Push(ServiceWatchEventType.Added, Cards.Service("specialist-dev", "specialist", "42"));
-        await Eventually.UntilAsync(() => client.GetAsync("/agents"), r => r.StatusCode == HttpStatusCode.OK);
+        await Eventually.UntilAsync(() => Agents(client), a => a.Count == 1);
         var lists = host.Watcher.Lists;
         host.Watcher.Push(ServiceWatchEventType.Gone, null);
 
@@ -223,6 +229,87 @@ public class RegistrySyncRegressionTests
         var response = await client.GetAsync("/agents" + query);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return System.Text.Json.JsonSerializer.Deserialize<List<RegisteredAgent>>(await response.Content.ReadAsStringAsync(), AgentSdk.Contracts.JsonDefaults.Options)!;
+    }
+
+    [Fact]
+    public async Task WatchThatOutlivesPollIntervalStillWaitsForRelistAfterGone()
+    {
+        await using var host = new RegistryHost();
+        host.Watcher.Current = new([], "10");
+        var client = host.CreateClient();
+        await Eventually.UntilAsync(() => client.GetAsync("/readyz"), r => r.StatusCode == HttpStatusCode.OK);
+        await Eventually.UntilAsync(() => Task.FromResult(WatchCount(host)), n => n >= 1);
+
+        var lists = host.Watcher.Lists;
+        for (var i = 0; i < 100 && host.Watcher.Lists == lists; i++)
+        {
+            host.Time.Advance(TimeSpan.FromSeconds(31));
+            await Task.Delay(25);
+        }
+        Assert.True(host.Watcher.Lists > lists, "periodic poll did not run");
+        await Task.Delay(100);
+
+        host.Watcher.BlockList = true;
+        lists = host.Watcher.Lists;
+        host.Watcher.Push(ServiceWatchEventType.Gone, null);
+        await Eventually.UntilAsync(() => Task.FromResult(host.Watcher.Lists), n => n > lists);
+
+        for (var i = 0; i < 5; i++)
+        {
+            host.Time.Advance(TimeSpan.FromSeconds(2));
+            await Task.Delay(50);
+        }
+        Assert.Equal(1, WatchCount(host));
+
+        host.Watcher.Current = new([], "77");
+        host.Watcher.ListGate.SetResult();
+        await Task.Delay(300);
+        Assert.Equal(1, WatchCount(host));
+
+        host.Time.Advance(TimeSpan.FromMilliseconds(999));
+        await Task.Delay(300);
+        Assert.Equal(1, WatchCount(host));
+
+        host.Time.Advance(TimeSpan.FromMilliseconds(1));
+        await Eventually.UntilAsync(() => Task.FromResult(WatchCount(host)), n => n >= 2);
+        await Task.Delay(150);
+        lock (host.Watcher.WatchVersions)
+        {
+            Assert.Equal("77", host.Watcher.WatchVersions[1]);
+        }
+    }
+
+    [Fact]
+    public async Task CleanWatchEndWithoutGoneRelistsAndRewatchesFromLatestResourceVersion()
+    {
+        await using var host = new RegistryHost();
+        host.Watcher.Current = new([], "10");
+        var client = host.CreateClient();
+        await Eventually.UntilAsync(() => client.GetAsync("/readyz"), r => r.StatusCode == HttpStatusCode.OK);
+        await Eventually.UntilAsync(() => Task.FromResult(WatchCount(host)), n => n >= 1);
+
+        host.Fetcher.Cards[Cards.Host("specialist-dev", "specialist")] = Cards.Card("specialist", "s");
+        host.Watcher.Push(ServiceWatchEventType.Added, Cards.Service("specialist-dev", "specialist", "42"));
+        await Eventually.UntilAsync(() => Agents(client), a => a.Count == 1);
+        host.Watcher.Current = new([Cards.Service("specialist-dev", "specialist", "42")], "42");
+        var lists = host.Watcher.Lists;
+        host.Watcher.EndWatch();
+
+        await Eventually.UntilAsync(() => Task.FromResult(host.Watcher.Lists), n => n > lists);
+        await Task.Delay(300);
+        Assert.Equal(1, WatchCount(host));
+
+        for (var i = 0; i < 100 && WatchCount(host) < 2; i++)
+        {
+            host.Time.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(25);
+        }
+        Assert.True(WatchCount(host) >= 2, "watch did not restart after clean end");
+        lock (host.Watcher.WatchVersions)
+        {
+            Assert.Equal("42", host.Watcher.WatchVersions[1]);
+        }
+        Assert.Single(await Agents(client));
     }
 
     [Fact]
