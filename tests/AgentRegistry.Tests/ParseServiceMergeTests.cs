@@ -73,26 +73,26 @@ public sealed class ParseServiceMergeTests
     [InlineData("5", false)]
     [InlineData("true", false)]
     [InlineData("null", true)]
-    public async Task NonStringResourceVersionBehavesAsBeforeOnBothPaths(string resourceVersion, bool tolerated)
+    public async Task NonStringResourceVersionBehavesIdenticallyOnListAndWatch(string resourceVersion, bool tolerated)
     {
         var normal = RvPrefix + resourceVersion + "}}";
         var external = RvPrefix + resourceVersion + "}," + ExternalSuffix;
 
         using var listWatcher = Watcher($$"""{"metadata":{"resourceVersion":"9"},"items":[{{normal}}]}""");
         using var watchWatcher = Watcher($$"""{"type":"ADDED","object":{{normal}}}""");
+        using var externalWatcher = Watcher($$"""{"type":"MODIFIED","object":{{external}}}""");
         if (tolerated)
         {
             Assert.Equal("", Assert.Single((await listWatcher.ListAsync("app=x", CancellationToken.None)).Services).ResourceVersion);
             Assert.Equal("", Assert.Single(await CollectAsync(watchWatcher)).Service!.ResourceVersion);
+            Assert.Equal("", Assert.Single(await CollectAsync(externalWatcher)).Service!.ResourceVersion);
         }
         else
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() => listWatcher.ListAsync("app=x", CancellationToken.None));
             await Assert.ThrowsAsync<InvalidOperationException>(() => CollectAsync(watchWatcher));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => CollectAsync(externalWatcher));
         }
-
-        var externalEvents = await WatchAsync($$"""{"type":"MODIFIED","object":{{external}}}""");
-        Assert.Equal("", Assert.Single(externalEvents).Service!.ResourceVersion);
     }
 
     private static KubernetesServiceWatcher Watcher(string body) =>

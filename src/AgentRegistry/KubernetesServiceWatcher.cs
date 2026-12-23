@@ -147,10 +147,7 @@ public sealed class KubernetesServiceWatcher : IKubernetesServiceWatcher, IDispo
         {
             return null;
         }
-        var rv = metadata.TryGetProperty("resourceVersion", out var rvElement)
-            && (!allowExternalName || !externalName || rvElement.ValueKind == JsonValueKind.String)
-            ? rvElement.GetString() ?? ""
-            : "";
+        var rv = metadata.TryGetProperty("resourceVersion", out var rvElement) ? rvElement.GetString() ?? "" : "";
         return new DiscoveredService(ns, name, CardUri(ns, name, item), rv);
     }
 
