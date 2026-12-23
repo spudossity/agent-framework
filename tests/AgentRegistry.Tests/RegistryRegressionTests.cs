@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using AgentRegistry;
+using AgentSdk.Kubernetes;
 
 namespace AgentRegistry.Tests;
 
@@ -76,8 +77,8 @@ public class RegistrySecurityRegressionTests
     [Fact]
     public void Ipv6ApiHostIsBracketed()
     {
-        Assert.Equal("[fd00::1]", KubernetesServiceWatcher.Bracket("fd00::1"));
-        Assert.Equal("kubernetes.default.svc", KubernetesServiceWatcher.Bracket("kubernetes.default.svc"));
+        Assert.Equal("[fd00::1]", InClusterKubernetesClient.Bracket("fd00::1"));
+        Assert.Equal("kubernetes.default.svc", InClusterKubernetesClient.Bracket("kubernetes.default.svc"));
     }
 
     [Fact]
@@ -338,7 +339,7 @@ public class TlsNameCheckTests
     [InlineData(System.Net.Security.SslPolicyErrors.RemoteCertificateNameMismatch, true)]
     [InlineData(System.Net.Security.SslPolicyErrors.RemoteCertificateNotAvailable, true)]
     public void RegistryRejectsHostnameErrors(System.Net.Security.SslPolicyErrors errors, bool expected) =>
-        Assert.Equal(expected, KubernetesServiceWatcher.HasNameError(errors));
+        Assert.Equal(expected, InClusterKubernetesClient.HasNameError(errors));
 }
 
 public class CardUrlPolicyTests
@@ -368,5 +369,47 @@ public class CardUrlPolicyTests
     public async Task CardFetcherAcceptsClusterCardUrl(string url)
     {
         Assert.Equal(url, (await FetcherReturning(url).FetchAsync(new Uri("http://agent.ns.svc/card"), CancellationToken.None))!.Url);
+    }
+}
+
+public sealed class WatcherTokenHeaderTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("watcher-token-").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    [Fact]
+    public async Task WatcherSendsNoAuthorizationHeaderWhenTokenFileIsMissing()
+    {
+        var handler = new RecordingKubeHandler("""{"metadata":{"resourceVersion":"1"},"items":[]}""");
+        using var watcher = new KubernetesServiceWatcher(new Uri("https://kubernetes.test"), Path.Combine(_dir, "missing"), handler);
+
+        await watcher.ListAsync("app=x", CancellationToken.None);
+
+        Assert.Null(Assert.Single(handler.Authorization));
+    }
+
+    [Fact]
+    public async Task WatcherSendsTokenFileAsBearerToken()
+    {
+        var path = Path.Combine(_dir, "token");
+        await File.WriteAllTextAsync(path, "sa-token\n");
+        var handler = new RecordingKubeHandler("""{"metadata":{"resourceVersion":"1"},"items":[]}""");
+        using var watcher = new KubernetesServiceWatcher(new Uri("https://kubernetes.test"), path, handler);
+
+        await watcher.ListAsync("app=x", CancellationToken.None);
+
+        Assert.Equal("Bearer sa-token", Assert.Single(handler.Authorization));
+    }
+}
+
+internal sealed class RecordingKubeHandler(string body) : HttpMessageHandler
+{
+    public List<string?> Authorization { get; } = [];
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Authorization.Add(request.Headers.Authorization?.ToString());
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
     }
 }

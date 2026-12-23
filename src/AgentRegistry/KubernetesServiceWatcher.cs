@@ -1,9 +1,8 @@
 using System.Globalization;
 using System.Net;
-using System.Net.Security;
 using System.Runtime.CompilerServices;
-using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using AgentSdk.Kubernetes;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AgentRegistry;
@@ -25,38 +24,11 @@ public sealed class KubernetesServiceWatcher : IKubernetesServiceWatcher, IDispo
 
     public static KubernetesServiceWatcher CreateInCluster()
     {
-        var host = Environment.GetEnvironmentVariable("KUBERNETES_SERVICE_HOST") ?? "kubernetes.default.svc";
-        var port = Environment.GetEnvironmentVariable("KUBERNETES_SERVICE_PORT") ?? "443";
-        var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) };
-        var caPath = Path.Combine(ServiceAccountDirectory, "ca.crt");
-        if (File.Exists(caPath))
-        {
-            var roots = new X509Certificate2Collection();
-            roots.ImportFromPemFile(caPath);
-            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, sslPolicyErrors) =>
-            {
-                if (certificate is null || HasNameError(sslPolicyErrors))
-                {
-                    return false;
-                }
-                using var chain = new X509Chain();
-                chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-                chain.ChainPolicy.CustomTrustStore.AddRange(roots);
-                chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-                using var cert = new X509Certificate2(certificate);
-                return chain.Build(cert);
-            };
-        }
-        return new KubernetesServiceWatcher(
-            new Uri($"https://{Bracket(host)}:{port}"),
-            Path.Combine(ServiceAccountDirectory, "token"),
-            handler);
+        var (apiBase, tokenPath, handler) = InClusterKubernetesClient.Create();
+        return new KubernetesServiceWatcher(apiBase, tokenPath, handler);
     }
 
     public static readonly TimeSpan ListTimeout = TimeSpan.FromSeconds(15);
-
-    internal static string Bracket(string host) =>
-        host.Contains(':', StringComparison.Ordinal) && !host.StartsWith('[') ? $"[{host}]" : host;
 
     public async Task<ServiceList> ListAsync(string labelSelector, CancellationToken cancellationToken)
     {
@@ -159,11 +131,7 @@ public sealed class KubernetesServiceWatcher : IKubernetesServiceWatcher, IDispo
     private async Task<HttpResponseMessage> SendAsync(string url, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        if (File.Exists(_tokenPath))
-        {
-            var token = (await File.ReadAllTextAsync(_tokenPath, cancellationToken)).Trim();
-            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-        }
+        await InClusterKubernetesClient.SetTokenAsync(request, _tokenPath, cancellationToken);
         request.Headers.Accept.ParseAdd("application/json");
         return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
     }
@@ -242,9 +210,6 @@ public sealed class KubernetesServiceWatcher : IKubernetesServiceWatcher, IDispo
         }
         return new Uri(string.Create(CultureInfo.InvariantCulture, $"http://{name}.{ns}.svc.cluster.local:{port}/.well-known/agent-card.json"));
     }
-
-    internal static bool HasNameError(SslPolicyErrors sslPolicyErrors) =>
-        (sslPolicyErrors & (SslPolicyErrors.RemoteCertificateNameMismatch | SslPolicyErrors.RemoteCertificateNotAvailable)) != 0;
 
     public void Dispose() => _http.Dispose();
 }
