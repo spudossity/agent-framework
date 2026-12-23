@@ -41,7 +41,19 @@ public sealed class ToolPolicyMiddleware(RequestDelegate next, ToolPolicyEnforce
             return;
         }
 
-        foreach (var tool in CalledTools(body.GetBuffer().AsMemory(0, (int)body.Length)))
+        List<string> tools;
+        try
+        {
+            tools = CalledTools(body.GetBuffer().AsMemory(0, (int)body.Length));
+        }
+        catch (JsonException)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(new { error = "invalid_json" }, JsonDefaults.Options, context.RequestAborted);
+            return;
+        }
+
+        foreach (var tool in tools)
         {
             if (!enforcer.IsAllowed(caller, tool))
             {
@@ -80,36 +92,25 @@ public sealed class ToolPolicyMiddleware(RequestDelegate next, ToolPolicyEnforce
 
     private static List<string> CalledTools(ReadOnlyMemory<byte> body)
     {
-        JsonDocument doc;
-        try
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement;
+        var messages = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToList() : [root];
+        var tools = new List<string>();
+        foreach (var message in messages)
         {
-            doc = JsonDocument.Parse(body);
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-        using (doc)
-        {
-            var root = doc.RootElement;
-            var messages = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToList() : [root];
-            var tools = new List<string>();
-            foreach (var message in messages)
+            if (message.ValueKind == JsonValueKind.Object
+                && message.TryGetProperty("method", out var method)
+                && method.ValueKind == JsonValueKind.String
+                && method.GetString() == "tools/call"
+                && message.TryGetProperty("params", out var p)
+                && p.ValueKind == JsonValueKind.Object
+                && p.TryGetProperty("name", out var name)
+                && name.ValueKind == JsonValueKind.String
+                && name.GetString() is { } tool)
             {
-                if (message.ValueKind == JsonValueKind.Object
-                    && message.TryGetProperty("method", out var method)
-                    && method.ValueKind == JsonValueKind.String
-                    && method.GetString() == "tools/call"
-                    && message.TryGetProperty("params", out var p)
-                    && p.ValueKind == JsonValueKind.Object
-                    && p.TryGetProperty("name", out var name)
-                    && name.ValueKind == JsonValueKind.String
-                    && name.GetString() is { } tool)
-                {
-                    tools.Add(tool);
-                }
+                tools.Add(tool);
             }
-            return tools;
         }
+        return tools;
     }
 }
