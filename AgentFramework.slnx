@@ -6,10 +6,12 @@
     <Project Path="src/ClusterMeta/ClusterMeta.csproj" />
     <Project Path="src/McpGateway/McpGateway.csproj" />
     <Project Path="src/AgentRegistry/AgentRegistry.csproj" />
+    <Project Path="src/DependencySteward/DependencySteward.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AgentSdk.Tests/AgentSdk.Tests.csproj" />
     <Project Path="tests/VerticalSlice.Tests/VerticalSlice.Tests.csproj" />
     <Project Path="tests/AgentRegistry.Tests/AgentRegistry.Tests.csproj" />
+    <Project Path="tests/DependencySteward.Tests/DependencySteward.Tests.csproj" />
   </Folder>
 </Solution>
