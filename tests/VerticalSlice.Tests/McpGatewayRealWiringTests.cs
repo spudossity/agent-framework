@@ -1,5 +1,6 @@
 extern alias McpGatewayHost;
 
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -32,7 +33,7 @@ public sealed class McpGatewayRealWiringTests : IDisposable
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
         SetEnv("KUBERNETES_SERVICE_HOST", "127.0.0.1");
-        SetEnv("KUBERNETES_SERVICE_PORT", port.ToString());
+        SetEnv("KUBERNETES_SERVICE_PORT", port.ToString(CultureInfo.InvariantCulture));
         _host = new ServiceHost<McpGatewayHost::Program>();
     }
 
