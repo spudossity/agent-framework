@@ -29,7 +29,7 @@ public sealed class StewardUpstream : IDisposable
     private static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan RefreshBefore = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan RepositoriesTtl = TimeSpan.FromMinutes(5);
-    private const int MaxResponseBytes = 8 * 1024 * 1024;
+    private const int MaxResponseBytes = 2 * 1024 * 1024;
 
     private readonly HttpClient _http;
     private readonly TimeProvider _time;
