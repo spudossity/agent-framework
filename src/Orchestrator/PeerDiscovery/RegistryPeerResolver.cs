@@ -73,9 +73,9 @@ public sealed partial class RegistryPeerResolver(
             var listed = new Dictionary<string, Uri>(StringComparer.Ordinal);
             foreach (var agent in agents)
             {
-                if (agent is null)
+                if (agent is null || agent.Name is null || agent.Card is null)
                 {
-                    throw new JsonException("null registry agent");
+                    throw new JsonException("malformed registry agent");
                 }
                 if (!PeerUrl.TryParse(agent.Card.Url, out var url))
                 {
