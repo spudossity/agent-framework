@@ -404,19 +404,28 @@ public class StewardToolsTests
         Assert.All(h.Http.Requests, r => Assert.True(r.Url.StartsWith("https://api.github.com/", StringComparison.Ordinal) || r.Url.StartsWith("https://api.osv.dev/", StringComparison.Ordinal), r.Url));
     }
 
-    private static HttpResponseMessage Oversized() =>
-        new(HttpStatusCode.OK) { Content = new StringContent("{\"pad\":\"" + new string('a', 8 * 1024 * 1024 + 1) + "\"}", Encoding.UTF8, "application/json") };
+    private const int Cap = 2 * 1024 * 1024;
+
+    private static string Padded(int bytes, string json)
+    {
+        var body = json.Replace("@", new string('a', bytes - Encoding.UTF8.GetByteCount(json) + 1), StringComparison.Ordinal);
+        Assert.Equal(bytes, Encoding.UTF8.GetByteCount(body));
+        return body;
+    }
+
+    private static HttpResponseMessage Oversized(string json) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(Padded(Cap + 1, json), Encoding.UTF8, "application/json") };
 
     [Fact]
     public async Task OversizedGitHubResponseIsRejectedCleanly()
     {
         using var h = new StewardHarness();
-        h.Http.Respond = (seen, n) => seen.Url.Contains("/pulls?", StringComparison.Ordinal) ? Oversized() : h.Default(seen, n);
+        h.Http.Respond = (seen, n) => seen.Url.Contains("/pulls?", StringComparison.Ordinal) ? Oversized("[" + Pull(5, "spudossity-renovate[bot]", "renovate/x")[..^1] + ",\"body\":\"@\"}]") : h.Default(seen, n);
         var list = await h.Tools.ListRenovatePrs("spudossity/gitops");
         Assert.Equal("upstream request failed", list.Error);
         Assert.Empty(list.Pulls);
 
-        h.Http.Respond = (seen, n) => seen.Url.Contains("/contents/", StringComparison.Ordinal) ? Oversized() : h.Default(seen, n);
+        h.Http.Respond = (seen, n) => seen.Url.Contains("/contents/", StringComparison.Ordinal) ? Oversized("{\"size\":1,\"encoding\":\"base64\",\"content\":\"YQ==\",\"pad\":\"@\"}") : h.Default(seen, n);
         Assert.Equal("upstream request failed", (await h.Tools.GetFile("spudossity/gitops", "a.txt", "main")).Error);
     }
 
@@ -424,19 +433,43 @@ public class StewardToolsTests
     public async Task OversizedOsvResponseIsRejectedCleanly()
     {
         using var h = new StewardHarness();
-        h.Http.Respond = (seen, n) => seen.Url == "https://api.osv.dev/v1/query" ? Oversized() : h.Default(seen, n);
+        h.Http.Respond = (seen, n) => seen.Url == "https://api.osv.dev/v1/query" ? Oversized("{\"pad\":\"@\",\"vulns\":[]}") : h.Default(seen, n);
         var result = await h.Tools.OsvQuery("npm", "a", "1");
         Assert.Equal("upstream request failed", result.Error);
         Assert.Empty(result.Vulns);
     }
 
     [Fact]
-    public async Task ResponseJustUnderTheCapIsAccepted()
+    public async Task OversizedPrFileListReturnsErrorWithoutPartialFiles()
     {
         using var h = new StewardHarness();
-        var pad = new string('a', 1024 * 1024);
-        h.Http.Respond = (seen, n) => seen.Url == "https://api.osv.dev/v1/query" ? FakeUpstream.Json(HttpStatusCode.OK, "{\"pad\":\"" + pad + "\",\"vulns\":[]}") : h.Default(seen, n);
+        h.Http.Respond = (seen, n) => seen.Url.Contains("/pulls/12/files", StringComparison.Ordinal) ? Oversized("[{\"filename\":\"a.txt\",\"status\":\"modified\",\"additions\":1,\"deletions\":0,\"patch\":\"@\"}]")
+            : seen.Url.EndsWith("/pulls/12", StringComparison.Ordinal) ? FakeUpstream.Json(HttpStatusCode.OK, "{\"number\":12,\"title\":\"chore(deps)\",\"body\":\"b\",\"state\":\"open\",\"draft\":false,\"updated_at\":\"2026-12-23T10:00:00Z\",\"user\":{\"login\":\"spudossity-renovate[bot]\"},\"head\":{\"sha\":\"abc\",\"ref\":\"renovate/x\"},\"base\":{\"ref\":\"main\"}}")
+            : h.Default(seen, n);
+        var result = await h.Tools.GetPr("spudossity/gitops", 12);
+        Assert.Contains(h.Http.Requests, r => r.Url.Contains("/pulls/12/files", StringComparison.Ordinal));
+        Assert.Equal("upstream request failed", result.Error);
+        Assert.Null(result.Pull);
+        Assert.Empty(result.Files);
+    }
+
+    [Theory]
+    [InlineData(Cap - 1)]
+    [InlineData(Cap)]
+    public async Task ResponseAtOrUnderTheCapIsAccepted(int bytes)
+    {
+        using var h = new StewardHarness();
+        h.Http.Respond = (seen, n) => seen.Url == "https://api.osv.dev/v1/query" ? FakeUpstream.Json(HttpStatusCode.OK, Padded(bytes, "{\"pad\":\"@\",\"vulns\":[]}")) : h.Default(seen, n);
         Assert.Null((await h.Tools.OsvQuery("npm", "a", "1")).Error);
+
+        var files = Padded(bytes, "[{\"filename\":\"a.txt\",\"status\":\"modified\",\"additions\":1,\"deletions\":0,\"patch\":\"@\"}]");
+        h.Http.Respond = (seen, n) => seen.Url.Contains("/pulls/12/files", StringComparison.Ordinal) ? FakeUpstream.Json(HttpStatusCode.OK, files)
+            : seen.Url.EndsWith("/pulls/12", StringComparison.Ordinal) ? FakeUpstream.Json(HttpStatusCode.OK, "{\"number\":12,\"title\":\"chore(deps)\",\"body\":\"b\",\"state\":\"open\",\"draft\":false,\"updated_at\":\"2026-12-23T10:00:00Z\",\"user\":{\"login\":\"spudossity-renovate[bot]\"},\"head\":{\"sha\":\"abc\",\"ref\":\"renovate/x\"},\"base\":{\"ref\":\"main\"}}")
+            : seen.Url.Contains("/issues/12/comments", StringComparison.Ordinal) ? FakeUpstream.Json(HttpStatusCode.OK, "[]")
+            : h.Default(seen, n);
+        var pr = await h.Tools.GetPr("spudossity/gitops", 12);
+        Assert.Null(pr.Error);
+        Assert.Equal("a.txt", Assert.Single(pr.Files).Filename);
     }
 
     [Fact]
