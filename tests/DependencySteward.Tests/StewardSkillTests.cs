@@ -327,6 +327,66 @@ public class StewardSkillTests
         Assert.Empty(gateway.Posted);
     }
 
+    [Fact]
+    public async Task CheckAcrMirrorsAcceptsRealGitopsConfigShape()
+    {
+        var gateway = new FakeGateway();
+        gateway.Files["mirror/images.yaml"] = """
+            # Allowlist of platform images mirrored into crspudossity.azurecr.io.
+            registry: crspudossity.azurecr.io
+            images:
+              - source: quay.io/argoproj/argocd:v3.6.7
+                target: mirror/quay.io/argoproj/argocd:v3.6.7
+              # redis-ha helm test hook (argocd-redis-ha-configmap-test)
+              - source: "mirror.gcr.io/koalaman/shellcheck:v0.11.0" # quoted
+                note: extra key
+                target: 'mirror/mirror.gcr.io/koalaman/shellcheck:v0.11.0'
+              -
+                target: mirror/ghcr.io/renovatebot/renovate:45.48.4
+                source: ghcr.io/renovatebot/renovate:45.48.4
+            """;
+
+        var output = await Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None);
+
+        var result = Assert.IsType<MirrorResult>(output);
+        Assert.Equal(3, result.Mirrors.Count);
+        Assert.All(result.Mirrors, m => Assert.True(m.InSync));
+        Assert.Equal("mirror.gcr.io/koalaman/shellcheck:v0.11.0", result.Mirrors[1].Source);
+    }
+
+    [Theory]
+    [InlineData(":::not valid yaml[[[")]
+    [InlineData("images:\n  - source: a/b:1\n    target mirror/a/b:1")]
+    [InlineData("images:\n  - source:a/b:1\n    target: mirror/a/b:1")]
+    [InlineData("images:\n  - source: a/b:1\n    target: mirror/a/b:1\n  - source: c/d:1\n    source: c/d:2\n    target: mirror/c/d:1")]
+    [InlineData("source: a/b:1\ntarget: mirror/a/b:1")]
+    public async Task CheckAcrMirrorsFailsOnMalformedYaml(string yaml)
+    {
+        var gateway = new FakeGateway();
+        gateway.Files["mirror/images.yaml"] = yaml.Replace("\\n", "\n", StringComparison.Ordinal);
+
+        var ex = await Assert.ThrowsAsync<GatewayException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
+
+        Assert.StartsWith("mirror/images.yaml is malformed at line ", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("images:\n  - source: a/b:1\n    target: mirror/a/b:1\n  - source: quay.io/x/y:2", "mirror/images.yaml entry 2 (quay.io/x/y:2) is missing target")]
+    [InlineData("images:\n  - target: mirror/quay.io/x/y:2\n  - source: a/b:1\n    target: mirror/a/b:1", "mirror/images.yaml entry 1 (mirror/quay.io/x/y:2) is missing source")]
+    [InlineData("images:\n  - source: a/b:1\n    target:\n", "mirror/images.yaml entry 1 (a/b:1) is missing target")]
+    [InlineData("images:\n  - source: \"\"\n    target: mirror/a/b:1", "mirror/images.yaml entry 1 (mirror/a/b:1) is missing source")]
+    [InlineData("images:\n  -\n  - source: a/b:1\n    target: mirror/a/b:1", "mirror/images.yaml entry 1 (no source or target) is missing source and target")]
+    [InlineData("images:\n  - name: orphan", "mirror/images.yaml entry 1 (no source or target) is missing source and target")]
+    public async Task CheckAcrMirrorsFailsOnIncompleteEntryAndNamesIt(string yaml, string expected)
+    {
+        var gateway = new FakeGateway();
+        gateway.Files["mirror/images.yaml"] = yaml.Replace("\\n", "\n", StringComparison.Ordinal);
+
+        var ex = await Assert.ThrowsAsync<GatewayException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
+
+        Assert.Equal(expected, ex.Message);
+    }
+
     [Theory]
     [InlineData("1.2.3", "2.0.0", "major")]
     [InlineData("1.2.3", "1.3.0", "minor")]

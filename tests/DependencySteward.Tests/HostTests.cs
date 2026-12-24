@@ -92,6 +92,16 @@ public class HostTests
         Assert.Equal(AgentSdk.Contracts.TaskStatus.Completed, mirrors.Status);
         Assert.True(mirrors.Output!.Value.GetProperty("mirrors")[0].GetProperty("in_sync").GetBoolean());
 
+        gateway.Files["mirror/images.yaml"] = "images:\n  - source: quay.io/argoproj/argocd:v3.6.7\n";
+        var incomplete = await SendAsync(client, "check_acr_mirrors", "{}");
+        Assert.Equal(AgentSdk.Contracts.TaskStatus.Failed, incomplete.Status);
+        Assert.Contains("entry 1 (quay.io/argoproj/argocd:v3.6.7) is missing target", incomplete.Error!.Message, StringComparison.Ordinal);
+
+        gateway.Files["mirror/images.yaml"] = ":::not valid yaml[[[\n";
+        var malformed = await SendAsync(client, "check_acr_mirrors", "{}");
+        Assert.Equal(AgentSdk.Contracts.TaskStatus.Failed, malformed.Status);
+        Assert.Contains("mirror/images.yaml is malformed at line 1", malformed.Error!.Message, StringComparison.Ordinal);
+
         var unknown = await SendAsync(client, "merge_everything", "{}");
         Assert.Equal(AgentSdk.Contracts.TaskStatus.Failed, unknown.Status);
         Assert.Equal("UnknownSkillException", unknown.Error!.Code);
