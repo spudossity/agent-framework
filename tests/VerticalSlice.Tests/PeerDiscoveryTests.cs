@@ -357,10 +357,10 @@ public class PeerDiscoveryTests
         new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
     private const string NullNameEntry =
-        """[{"name":null,"namespace":"ns","serviceName":"svc","card":{"name":"specialist","url":"http://specialist.ns.svc.cluster.local","version":"1","extensions":{"taskQueue":"q"}},"lastSeenUtc":"2026-01-01T00:00:00Z","healthy":true}]""";
+        """[{"name":null,"namespace":"ns","service_name":"svc","card":{"name":"specialist","url":"http://specialist.ns.svc.cluster.local","version":"1","extensions":{"task_queue":"q"}},"last_seen_utc":"2026-01-01T00:00:00Z","healthy":true}]""";
 
     private const string NullCardEntry =
-        """[{"name":"specialist","namespace":"ns","serviceName":"svc","card":null,"lastSeenUtc":"2026-01-01T00:00:00Z","healthy":true}]""";
+        """[{"name":"specialist","namespace":"ns","service_name":"svc","card":null,"last_seen_utc":"2026-01-01T00:00:00Z","healthy":true}]""";
 
     [Theory]
     [InlineData("[{}]")]
