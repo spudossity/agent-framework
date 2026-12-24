@@ -7,45 +7,106 @@ internal static class Mirrors
     public static IReadOnlyList<MirrorPair> Parse(string yaml)
     {
         var pairs = new List<MirrorPair>();
-        string? source = null;
-        foreach (var raw in yaml.Split('\n'))
+        Entry? entry = null;
+        var count = 0;
+        var lines = yaml.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
         {
-            var line = raw.Trim();
-            if (line.StartsWith('#'))
+            var line = lines[i].Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
             {
                 continue;
             }
-            if (line.StartsWith("- ", StringComparison.Ordinal))
+            if (line == "-" || line.StartsWith("- ", StringComparison.Ordinal))
             {
-                source = null;
-                line = line[2..].Trim();
+                Finish(entry, pairs);
+                entry = new Entry(++count);
+                line = line[1..].Trim();
+                if (line.Length == 0 || line.StartsWith('#'))
+                {
+                    continue;
+                }
             }
-            if (Value(line, "source:") is { } s)
+            var colon = line.IndexOf(':', StringComparison.Ordinal);
+            if (colon <= 0 || (colon + 1 < line.Length && line[colon + 1] != ' '))
             {
-                source = s;
+                throw Malformed(i + 1, line);
             }
-            else if (Value(line, "target:") is { } t && source is not null)
+            var key = line[..colon];
+            var value = Scalar(line[(colon + 1)..]);
+            if (value.StartsWith('[') || value.StartsWith('{'))
             {
-                pairs.Add(new MirrorPair(source, t));
-                source = null;
+                throw Malformed(i + 1, line);
             }
+            if (entry is null)
+            {
+                if (key is "source" or "target")
+                {
+                    throw Malformed(i + 1, line);
+                }
+                continue;
+            }
+            if (key == "source")
+            {
+                entry.Source = entry.Source is null ? value : throw Malformed(i + 1, line);
+            }
+            else if (key == "target")
+            {
+                entry.Target = entry.Target is null ? value : throw Malformed(i + 1, line);
+            }
+        }
+        Finish(entry, pairs);
+        if (pairs.Count == 0)
+        {
+            throw new GatewayException("mirror/images.yaml has no mirror entries");
         }
         return pairs;
     }
 
-    private static string? Value(string line, string key)
+    private static void Finish(Entry? entry, List<MirrorPair> pairs)
     {
-        if (!line.StartsWith(key, StringComparison.Ordinal))
+        if (entry is null)
         {
-            return null;
+            return;
         }
-        var value = line[key.Length..].Trim();
+        var missing = (string.IsNullOrEmpty(entry.Source), string.IsNullOrEmpty(entry.Target)) switch
+        {
+            (true, true) => "source and target",
+            (true, false) => "source",
+            (false, true) => "target",
+            _ => null,
+        };
+        if (missing is not null)
+        {
+            throw new GatewayException($"mirror/images.yaml entry {entry.Number} ({(string.IsNullOrEmpty(entry.Source) ? null : entry.Source) ?? (string.IsNullOrEmpty(entry.Target) ? null : entry.Target) ?? "no source or target"}) is missing {missing}");
+        }
+        var duplicate = pairs.FindIndex(p => p.Source == entry.Source);
+        if (duplicate >= 0)
+        {
+            throw new GatewayException($"mirror/images.yaml entries {duplicate + 1} and {entry.Number} have duplicate source {entry.Source}");
+        }
+        pairs.Add(new MirrorPair(entry.Source!, entry.Target!));
+    }
+
+    private static GatewayException Malformed(int line, string text) =>
+        new($"mirror/images.yaml is malformed at line {line}: {text}");
+
+    private static string Scalar(string value)
+    {
+        value = value.Trim();
         var comment = value.IndexOf(" #", StringComparison.Ordinal);
         if (comment >= 0)
         {
             value = value[..comment].Trim();
         }
         return value.Trim('"', '\'');
+    }
+
+    private sealed class Entry(int number)
+    {
+        public int Number { get; } = number;
+        public string? Source { get; set; }
+        public string? Target { get; set; }
     }
 
     public static string Tag(string image)
