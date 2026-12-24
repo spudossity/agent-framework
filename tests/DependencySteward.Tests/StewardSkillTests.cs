@@ -388,6 +388,53 @@ public class StewardSkillTests
     }
 
     [Theory]
+    [InlineData("")]
+    [InlineData("# only comments\n")]
+    [InlineData("registry: crspudossity.azurecr.io\nimages: []\n")]
+    public async Task CheckAcrMirrorsFailsWhenFileHasNoEntries(string yaml)
+    {
+        var gateway = new FakeGateway();
+        gateway.Files["mirror/images.yaml"] = yaml.Replace("\\n", "\n", StringComparison.Ordinal);
+
+        var ex = await Assert.ThrowsAsync<GatewayException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
+
+        Assert.StartsWith("mirror/images.yaml", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("images:\n  - source: [mirror.gcr.io/grafana/otel-lgtm:0.44.0]\n    target: mirror/mirror.gcr.io/grafana/otel-lgtm:0.44.0", 2)]
+    [InlineData("images:\n  - source: mirror.gcr.io/grafana/otel-lgtm:0.44.0\n    target: {repo: mirror/x}", 3)]
+    [InlineData("images:\n  - source: \"[a/b:1]\"\n    target: mirror/a/b:1", 2)]
+    public async Task CheckAcrMirrorsFailsOnFlowCollectionValue(string yaml, int line)
+    {
+        var gateway = new FakeGateway();
+        gateway.Files["mirror/images.yaml"] = yaml.Replace("\\n", "\n", StringComparison.Ordinal);
+
+        var ex = await Assert.ThrowsAsync<GatewayException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
+
+        Assert.StartsWith($"mirror/images.yaml is malformed at line {line}: ", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CheckAcrMirrorsFailsOnDuplicateSourceAcrossEntriesAndNamesBoth()
+    {
+        var gateway = new FakeGateway();
+        gateway.Files["mirror/images.yaml"] = """
+            images:
+              - source: ghcr.io/renovatebot/renovate:45.48.4
+                target: mirror/ghcr.io/renovatebot/renovate:45.48.4
+              - source: quay.io/argoproj/argocd:v3.6.7
+                target: mirror/quay.io/argoproj/argocd:v3.6.7
+              - source: ghcr.io/renovatebot/renovate:45.48.4
+                target: mirror/ghcr.io/renovatebot/renovate:45.48.4
+            """;
+
+        var ex = await Assert.ThrowsAsync<GatewayException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
+
+        Assert.Equal("mirror/images.yaml entries 1 and 3 have duplicate source ghcr.io/renovatebot/renovate:45.48.4", ex.Message);
+    }
+
+    [Theory]
     [InlineData("1.2.3", "2.0.0", "major")]
     [InlineData("1.2.3", "1.3.0", "minor")]
     [InlineData("1.2.3", "1.2.4", "patch")]

@@ -34,6 +34,10 @@ internal static class Mirrors
             }
             var key = line[..colon];
             var value = Scalar(line[(colon + 1)..]);
+            if (value.StartsWith('[') || value.StartsWith('{'))
+            {
+                throw Malformed(i + 1, line);
+            }
             if (entry is null)
             {
                 if (key is "source" or "target")
@@ -52,6 +56,10 @@ internal static class Mirrors
             }
         }
         Finish(entry, pairs);
+        if (pairs.Count == 0)
+        {
+            throw new GatewayException("mirror/images.yaml has no mirror entries");
+        }
         return pairs;
     }
 
@@ -71,6 +79,11 @@ internal static class Mirrors
         if (missing is not null)
         {
             throw new GatewayException($"mirror/images.yaml entry {entry.Number} ({(string.IsNullOrEmpty(entry.Source) ? null : entry.Source) ?? (string.IsNullOrEmpty(entry.Target) ? null : entry.Target) ?? "no source or target"}) is missing {missing}");
+        }
+        var duplicate = pairs.FindIndex(p => p.Source == entry.Source);
+        if (duplicate >= 0)
+        {
+            throw new GatewayException($"mirror/images.yaml entries {duplicate + 1} and {entry.Number} have duplicate source {entry.Source}");
         }
         pairs.Add(new MirrorPair(entry.Source!, entry.Target!));
     }
