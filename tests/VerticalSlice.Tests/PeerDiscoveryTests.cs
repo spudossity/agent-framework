@@ -356,9 +356,17 @@ public class PeerDiscoveryTests
     private static HttpResponseMessage RawJson(string json) =>
         new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
+    private const string NullNameEntry =
+        """[{"name":null,"namespace":"ns","serviceName":"svc","card":{"name":"specialist","url":"http://specialist.ns.svc.cluster.local","version":"1","extensions":{"taskQueue":"q"}},"lastSeenUtc":"2026-01-01T00:00:00Z","healthy":true}]""";
+
+    private const string NullCardEntry =
+        """[{"name":"specialist","namespace":"ns","serviceName":"svc","card":null,"lastSeenUtc":"2026-01-01T00:00:00Z","healthy":true}]""";
+
     [Theory]
     [InlineData("[{}]")]
     [InlineData("[null]")]
+    [InlineData(NullNameEntry)]
+    [InlineData(NullCardEntry)]
     public async Task SparseRegistryJsonFallsBackToLastKnownGood(string json)
     {
         var handler = RegistryHandler.Listing(("specialist", RegistryPeer));
@@ -374,6 +382,8 @@ public class PeerDiscoveryTests
     [Theory]
     [InlineData("[{}]")]
     [InlineData("[null]")]
+    [InlineData(NullNameEntry)]
+    [InlineData(NullCardEntry)]
     public async Task SparseRegistryJsonOnColdStartFallsBackToStatic(string json)
     {
         var handler = new RegistryHandler((_, _) => Task.FromResult(RawJson(json)));
@@ -424,6 +434,23 @@ public class PeerDiscoveryTests
         time.Advance(TimeSpan.FromSeconds(31));
         Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
         Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task RemovedPeerStaysGoneAfterEmptyListThenServerError()
+    {
+        var handler = RegistryHandler.Listing(("specialist", RegistryPeer));
+        var time = new ManualTimeProvider();
+        var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(), StaticPeers, time);
+        Assert.Equal(PeerSource.Registry, (await FoundAsync(resolver)).Source);
+
+        time.Advance(TimeSpan.FromSeconds(31));
+        handler.Respond = (_, _) => Task.FromResult(RawJson("[]"));
+        Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
+
+        time.Advance(TimeSpan.FromSeconds(31));
+        handler.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), await FoundAsync(resolver));
     }
 
     [Theory]
