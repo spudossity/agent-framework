@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using AgentSdk.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Temporalio.Testing;
 
 namespace DependencySteward.Tests;
@@ -68,7 +69,7 @@ public class HostTests
         Environment.SetEnvironmentVariable("MCP_GATEWAY_URL", mcp.Address.ToString());
         Environment.SetEnvironmentVariable("MCP_TOKEN_PATH", tokenPath);
 
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureTestServices(StewardTestHost.RemoveSchedule));
         using var client = factory.CreateClient();
 
         var card = JsonDocument.Parse(await client.GetStringAsync("/.well-known/agent-card.json")).RootElement;

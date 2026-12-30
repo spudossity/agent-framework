@@ -103,6 +103,7 @@ public class StewardWorkerTests
 
             var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             {
+                StewardTestHost.RemoveSchedule(services);
                 var index = services.ToList().FindIndex(d =>
                     d.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)
                     && d.ImplementationFactory?.Method.DeclaringType?.Assembly == typeof(StewardTemporalWorkerService).Assembly);

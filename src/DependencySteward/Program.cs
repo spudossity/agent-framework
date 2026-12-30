@@ -16,8 +16,11 @@ static Uri McpEndpoint(string variable)
     return new Uri(trimmed.EndsWith("/mcp", StringComparison.Ordinal) ? trimmed : trimmed + "/mcp");
 }
 
+var scheduleOptions = StewardScheduleOptions.Parse(Environment.GetEnvironmentVariable(StewardScheduleOptions.EnvironmentVariable));
+
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddAgentTelemetry(AgentName);
+builder.Services.AddSingleton(scheduleOptions);
 
 var temporalAddress = Environment.GetEnvironmentVariable("TEMPORAL_ADDRESS") ?? "temporal.temporal.svc.cluster.local:7233";
 builder.Services.AddTemporalClient(options =>
@@ -59,6 +62,7 @@ var firstNewService = builder.Services.Count;
 builder.Services
     .AddHostedTemporalWorker(TaskQueues.For(AgentName))
     .AddWorkflow<StewardRunWorkflow>()
+    .AddWorkflow<StewardScheduledRunWorkflow>()
     .AddSingletonActivities<StewardActivities>();
 var workerIndex = Enumerable.Range(firstNewService, builder.Services.Count - firstNewService)
     .Single(i => builder.Services[i].ServiceType == typeof(IHostedService));
@@ -67,6 +71,12 @@ builder.Services[workerIndex] = ServiceDescriptor.Singleton<IHostedService>(sp =
     sp,
     provider => (TemporalWorkerService)workerFactory(provider),
     sp.GetRequiredService<ILogger<StewardTemporalWorkerService>>()));
+// StewardScheduleService has an internal constructor, so it is built by factories rather than AddHostedService<T>().
+builder.Services.AddSingleton(sp => new StewardScheduleService(
+    sp,
+    sp.GetRequiredService<StewardScheduleOptions>(),
+    sp.GetRequiredService<ILogger<StewardScheduleService>>()));
+builder.Services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<StewardScheduleService>());
 
 var app = builder.Build();
 var card = new AgentCard

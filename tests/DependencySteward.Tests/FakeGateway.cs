@@ -29,9 +29,15 @@ internal sealed class FakeGateway : IMcpToolClient
 
     public IEnumerable<string> ToolsCalled => Calls.Select(c => c.Tool);
 
-    public Task<ToolResult> CallToolAsync(string tool, JsonElement arguments, CancellationToken cancellationToken = default)
+    public TaskCompletionSource? Gate { get; set; }
+
+    public async Task<ToolResult> CallToolAsync(string tool, JsonElement arguments, CancellationToken cancellationToken = default)
     {
         Calls.Enqueue((tool, arguments.GetRawText()));
+        if (Gate is { } gate)
+        {
+            await gate.Task.WaitAsync(cancellationToken);
+        }
         var text = tool switch
         {
             "mcp-gateway/github_list_renovate_prs" => JsonSerializer.Serialize(List(arguments), Options),
@@ -42,7 +48,7 @@ internal sealed class FakeGateway : IMcpToolClient
             _ => throw new InvalidOperationException("unexpected tool " + tool),
         };
         var block = JsonSerializer.SerializeToElement(new { type = "text", text });
-        return Task.FromResult(new ToolResult { Tool = tool, Content = [block] });
+        return new ToolResult { Tool = tool, Content = [block] };
     }
 
     private FakePull Find(JsonElement a) => Pulls.Single(p => p.Repo == a.GetProperty("repo").GetString() && p.Number == a.GetProperty("pr").GetInt32());

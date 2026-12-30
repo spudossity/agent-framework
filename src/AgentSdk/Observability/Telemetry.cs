@@ -67,6 +67,7 @@ public static class Telemetry
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation())
             .WithMetrics(metrics => metrics
+                .AddMeter(SourceName)
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation());
 
