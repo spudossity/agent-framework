@@ -22,7 +22,6 @@ using Temporalio.Exceptions;
 using Temporalio.Extensions.Hosting;
 using Temporalio.Testing;
 using Temporalio.Worker;
-using ScheduleOverlapPolicy = Temporalio.Client.Schedules.ScheduleOverlapPolicy;
 
 namespace DependencySteward.Tests;
 
