@@ -147,6 +147,61 @@ internal sealed class RegistryHandler(Func<RegistryHandler, CancellationToken, T
     }
 }
 
+internal sealed class StalledBodyContent : HttpContent
+{
+    private readonly TaskCompletionSource _reading = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public Task Reading => _reading.Task;
+
+    public void Release() => _release.TrySetResult();
+
+    protected override Task<Stream> CreateContentReadStreamAsync() => Task.FromResult<Stream>(new StalledStream(this));
+
+    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => new StalledStream(this).CopyToAsync(stream);
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = -1;
+        return false;
+    }
+
+    private sealed class StalledStream(StalledBodyContent owner) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            owner._reading.TrySetResult();
+            owner._release.Task.Wait();
+            return 0;
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            owner._reading.TrySetResult();
+            await owner._release.Task.WaitAsync(cancellationToken);
+            return 0;
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+}
+
 public class PeerDiscoveryTests
 {
     private const string RegistryUrl = "http://agent-registry.agent-registry-dev.svc.cluster.local";
@@ -274,6 +329,72 @@ public class PeerDiscoveryTests
         await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         time.Advance(TimeSpan.FromSeconds(3));
         Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), Assert.IsType<PeerResolution.Found>(await pending.WaitAsync(TimeSpan.FromSeconds(10))));
+    }
+
+    [Fact]
+    public async Task StalledRegistryBodyAfterResolveIsCancelledAtTimeoutAndFallsBackToLastKnownGood()
+    {
+        var handler = RegistryHandler.Listing(("specialist", RegistryPeer));
+        var time = new ManualTimeProvider();
+        var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(timeout: 3), StaticPeers, time);
+        await FoundAsync(resolver);
+        time.Advance(TimeSpan.FromSeconds(31));
+
+        var stalled = new StalledBodyContent();
+        handler.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = stalled });
+        try
+        {
+            var pending = Task.Run(() => resolver.ResolveAsync("specialist").AsTask());
+            await stalled.Reading.WaitAsync(TimeSpan.FromSeconds(10));
+            time.Advance(TimeSpan.FromSeconds(2));
+            Assert.False(pending.IsCompleted);
+            time.Advance(TimeSpan.FromSeconds(1));
+            Assert.Equal(new PeerResolution.Found(new Uri(RegistryPeer), PeerSource.LastKnownGood), Assert.IsType<PeerResolution.Found>(await pending.WaitAsync(TimeSpan.FromSeconds(10))));
+        }
+        finally
+        {
+            stalled.Release();
+        }
+    }
+
+    [Fact]
+    public async Task StalledRegistryBodyOnColdStartIsCancelledAtTimeoutAndFallsBackToStatic()
+    {
+        var stalled = new StalledBodyContent();
+        var handler = new RegistryHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = stalled }));
+        var time = new ManualTimeProvider();
+        var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(timeout: 3), StaticPeers, time);
+        try
+        {
+            var pending = Task.Run(() => resolver.ResolveAsync("specialist").AsTask());
+            await stalled.Reading.WaitAsync(TimeSpan.FromSeconds(10));
+            time.Advance(TimeSpan.FromSeconds(3));
+            Assert.Equal(new PeerResolution.Found(new Uri(StaticPeer), PeerSource.Static), Assert.IsType<PeerResolution.Found>(await pending.WaitAsync(TimeSpan.FromSeconds(10))));
+        }
+        finally
+        {
+            stalled.Release();
+        }
+    }
+
+    [Fact]
+    public async Task CallerCancellationDuringStalledRegistryBodyPropagatesInsteadOfFallingBack()
+    {
+        var stalled = new StalledBodyContent();
+        var handler = new RegistryHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = stalled }));
+        var resolver = new RegistryPeerResolver(new HttpClient(handler), Options(), StaticPeers, new ManualTimeProvider());
+        using var cts = new CancellationTokenSource();
+        try
+        {
+            var pending = Task.Run(() => resolver.ResolveAsync("specialist", cts.Token).AsTask());
+            await stalled.Reading.WaitAsync(TimeSpan.FromSeconds(10));
+            await cts.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+        finally
+        {
+            stalled.Release();
+        }
     }
 
     [Fact]
