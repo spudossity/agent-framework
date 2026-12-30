@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -95,7 +96,7 @@ public class StewardWorkerTests
             .OfType<StewardTemporalWorkerService>()
             .Single();
 
-        public static async Task<Steward> StartAsync(string temporalAddress, Func<Func<IServiceProvider, TemporalWorkerService>, Func<IServiceProvider, TemporalWorkerService>>? wrap = null, TimeSpan? stopTimeout = null)
+        public static async Task<Steward> StartAsync(string temporalAddress, Func<Func<IServiceProvider, TemporalWorkerService>, Func<IServiceProvider, TemporalWorkerService>>? wrap = null, TimeSpan? stopTimeout = null, ILoggerProvider? logs = null)
         {
             var gateway = new FakeGateway();
             gateway.Files["mirror/images.yaml"] = ValidMirrors;
@@ -108,6 +109,10 @@ public class StewardWorkerTests
 
             var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             {
+                if (logs is not null)
+                {
+                    services.AddSingleton(logs);
+                }
                 var index = services.ToList().FindIndex(d =>
                     d.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)
                     && d.ImplementationFactory?.Method.DeclaringType?.Assembly == typeof(StewardTemporalWorkerService).Assembly);
@@ -209,7 +214,7 @@ public class StewardWorkerTests
         Assert.Equal(2, created.Count);
     }
 
-    private sealed class StuckWorker(ITemporalClient client)
+    private sealed class StuckWorker(ITemporalClient client, bool failStart = true)
         : TemporalWorkerService(client, new TemporalWorkerOptions(Queue))
     {
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -221,7 +226,10 @@ public class StewardWorkerTests
         public override async Task StartAsync(CancellationToken cancellationToken)
         {
             await base.StartAsync(cancellationToken);
-            throw new InvalidOperationException("simulated start failure after worker began executing");
+            if (failStart)
+            {
+                throw new InvalidOperationException("simulated start failure after worker began executing");
+            }
         }
 
         protected override Task ExecuteAsync(CancellationToken stoppingToken) => _release.Task;
@@ -257,6 +265,69 @@ public class StewardWorkerTests
 
             await Assert.ThrowsAsync<InvalidOperationException>(() => service.ExecuteTask!);
             Assert.False(service.IsRunning);
+            Assert.Single(created);
+            Assert.False(created[0].ExecuteTask!.IsCompleted);
+            Assert.False(created[0].Disposed);
+        }
+        finally
+        {
+            foreach (var worker in created)
+            {
+                worker.Release();
+            }
+        }
+    }
+
+    private sealed class CapturedLogs : ILoggerProvider, ILogger
+    {
+        public ConcurrentQueue<(LogLevel Level, string Message)> Entries { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Enqueue((logLevel, formatter(state, exception)));
+
+        public void Dispose()
+        {
+        }
+    }
+
+    [Fact]
+    public async Task StopTimeoutDuringHostShutdownLogsWarningWithoutFaulting()
+    {
+        await using var temporal = await StartTemporalAsync();
+        var created = new List<StuckWorker>();
+        var logs = new CapturedLogs();
+        await using var steward = await Steward.StartAsync(
+            temporal.Client.Connection.Options.TargetHost!,
+            _ => sp =>
+            {
+                var worker = new StuckWorker(sp.GetRequiredService<ITemporalClient>(), failStart: false);
+                lock (created)
+                {
+                    created.Add(worker);
+                }
+                return worker;
+            },
+            TimeSpan.FromMilliseconds(300),
+            logs);
+        var service = steward.Service;
+        try
+        {
+            await EventuallyAsync(() => Task.FromResult(service.IsRunning));
+
+            await service.StopAsync(CancellationToken.None);
+            await EventuallyAsync(() => Task.FromResult(service.ExecuteTask is { IsCompleted: true }));
+
+            Assert.Equal(System.Threading.Tasks.TaskStatus.RanToCompletion, service.ExecuteTask!.Status);
+            Assert.False(service.IsRunning);
+            Assert.DoesNotContain(logs.Entries, entry => entry.Level >= LogLevel.Error);
+            Assert.Contains(logs.Entries, entry => entry.Level == LogLevel.Warning
+                && entry.Message.StartsWith("Temporal worker is still running", StringComparison.Ordinal));
             Assert.Single(created);
             Assert.False(created[0].ExecuteTask!.IsCompleted);
             Assert.False(created[0].Disposed);
