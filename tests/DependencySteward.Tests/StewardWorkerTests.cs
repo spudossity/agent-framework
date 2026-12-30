@@ -2,10 +2,13 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using AgentSdk.A2A;
 using AgentSdk.Contracts;
 using AgentSdk.Mcp;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Temporalio.Activities;
 using Temporalio.Api.Enums.V1;
 using Temporalio.Client;
@@ -369,9 +372,12 @@ public class StewardWorkerTests
 
     private sealed class DeadWorkerActivities
     {
+        private int _calls;
+
         [Activity("RunStewardSkillActivity")]
         public async Task<AgentTaskResult> RunAsync(AgentTaskRequest request)
         {
+            Interlocked.Increment(ref _calls);
             var context = ActivityExecutionContext.Current;
             if (context.Info.Attempt == 1)
             {
