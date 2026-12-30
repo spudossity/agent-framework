@@ -60,12 +60,13 @@ public sealed partial class RegistryPeerResolver(
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         try
         {
-            using var response = await http.GetAsync(registryUrl.AbsoluteUri.TrimEnd('/') + "/agents", linked.Token);
+            using var response = await http.GetAsync(registryUrl.AbsoluteUri.TrimEnd('/') + "/agents", HttpCompletionOption.ResponseHeadersRead, linked.Token);
             if (!response.IsSuccessStatusCode)
             {
                 return null;
             }
-            var agents = JsonSerializer.Deserialize<RegistryAgent[]>(await response.Content.ReadAsStreamAsync(linked.Token), JsonDefaults.Options);
+            await using var stream = await response.Content.ReadAsStreamAsync(linked.Token);
+            var agents = await JsonSerializer.DeserializeAsync<RegistryAgent[]>(stream, JsonDefaults.Options, linked.Token);
             if (agents is null)
             {
                 return null;
