@@ -5,7 +5,7 @@ using Temporalio.Extensions.Hosting;
 
 namespace DependencySteward;
 
-internal sealed class StewardTemporalWorkerService(
+internal sealed partial class StewardTemporalWorkerService(
     IServiceProvider services,
     Func<IServiceProvider, TemporalWorkerService> createWorker,
     ILogger<StewardTemporalWorkerService> logger) : BackgroundService
@@ -13,6 +13,15 @@ internal sealed class StewardTemporalWorkerService(
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan HealthyRun = TimeSpan.FromSeconds(60);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Temporal worker exited unexpectedly; replacing it")]
+    private static partial void LogWorkerExited(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Temporal worker is not running; retrying in {Delay}")]
+    private static partial void LogWorkerNotRunning(ILogger logger, Exception exception, TimeSpan delay);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Temporal worker did not stop cleanly")]
+    private static partial void LogWorkerStopFailed(ILogger logger, Exception exception);
 
     internal TimeSpan InitialRetryDelay { get; init; } = TimeSpan.FromSeconds(1);
 
@@ -39,7 +48,7 @@ internal sealed class StewardTemporalWorkerService(
                     return;
                 }
                 await exited;
-                logger.LogError("Temporal worker exited unexpectedly; replacing it");
+                LogWorkerExited(logger);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -47,7 +56,7 @@ internal sealed class StewardTemporalWorkerService(
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "Temporal worker is not running; retrying in {Delay}", delay);
+                LogWorkerNotRunning(logger, ex, delay);
             }
             finally
             {
@@ -91,7 +100,7 @@ internal sealed class StewardTemporalWorkerService(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Temporal worker did not stop cleanly");
+            LogWorkerStopFailed(logger, ex);
         }
         finally
         {

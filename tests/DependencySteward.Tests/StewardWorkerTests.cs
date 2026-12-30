@@ -303,6 +303,70 @@ public class StewardWorkerTests
         await AssertHeartbeatsStopAsync(() => Volatile.Read(ref count));
     }
 
+    [Fact]
+    public async Task EveryStartBuildsANewDistinctInnerWorker()
+    {
+        var port = FreePort();
+        var created = new List<TemporalWorkerService>();
+        await using var steward = await Steward.StartAsync($"127.0.0.1:{port}", real => sp =>
+        {
+            var worker = real(sp);
+            lock (created)
+            {
+                created.Add(worker);
+            }
+            return worker;
+        });
+        await Task.Delay(500);
+        Assert.Empty(created);
+
+        await using var temporal = await StartTemporalAsync(port);
+        await EventuallyAsync(() => Task.FromResult(created.Count == 1 && created[0].ExecuteTask is not null));
+        await Task.Delay(300);
+        Assert.Single(created);
+
+        await created[0].StopAsync(CancellationToken.None);
+        await EventuallyAsync(() => Task.FromResult(created.Count == 2 && created[1].ExecuteTask is not null));
+        await created[1].StopAsync(CancellationToken.None);
+        await EventuallyAsync(() => Task.FromResult(created.Count == 3 && created[2].ExecuteTask is not null));
+
+        Assert.NotSame(created[0], created[1]);
+        Assert.NotSame(created[1], created[2]);
+        Assert.NotSame(created[0], created[2]);
+        Assert.True(created[0].ExecuteTask!.IsCompleted);
+        Assert.True(created[1].ExecuteTask!.IsCompleted);
+        await EventuallyAsync(async () => (await steward.Http.GetAsync("/readyz")).IsSuccessStatusCode);
+        await AssertCompletesAsync(temporal.Client);
+        Assert.False(created[2].ExecuteTask!.IsCompleted);
+    }
+
+    [Fact]
+    public async Task HealthyActivityLongerThanHeartbeatTimeoutCompletesOnFirstAttempt()
+    {
+        await using var temporal = await StartTemporalAsync();
+        var gateway = new BlockingGateway(new FakeGateway());
+        var activities = new StewardActivities(new StewardSkills(new GatewayTools(gateway)));
+        using var worker = new TemporalWorker(
+            temporal.Client,
+            new TemporalWorkerOptions(Queue).AddWorkflow<StewardRunWorkflow>().AddAllActivities(activities));
+
+        await worker.ExecuteAsync(async () =>
+        {
+            var handle = await StartAsync(temporal.Client, Request("triage_renovate_prs"));
+            await Task.Delay(TimeSpan.FromSeconds(65));
+            Assert.Equal(WorkflowExecutionStatus.Running, (await handle.DescribeAsync()).Status);
+            gateway.Release();
+
+            var result = await handle.GetResultAsync<AgentTaskResult>();
+            Assert.Equal(AgentSdk.Contracts.TaskStatus.Completed, result.Status);
+
+            var history = await handle.FetchHistoryAsync();
+            var started = history.Events.Where(e => e.EventType == EventType.ActivityTaskStarted).ToList();
+            Assert.Equal(1, Assert.Single(started).ActivityTaskStartedEventAttributes.Attempt);
+            Assert.DoesNotContain(history.Events, e => e.EventType == EventType.ActivityTaskTimedOut);
+        });
+    }
+
     private sealed class DeadWorkerActivities
     {
         [Activity("RunStewardSkillActivity")]
