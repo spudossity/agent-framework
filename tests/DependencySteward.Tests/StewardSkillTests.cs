@@ -365,7 +365,7 @@ public class StewardSkillTests
         var gateway = new FakeGateway();
         gateway.Files["mirror/images.yaml"] = yaml.Replace("\\n", "\n", StringComparison.Ordinal);
 
-        var ex = await Assert.ThrowsAsync<GatewayException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<MirrorConfigException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
 
         Assert.StartsWith("mirror/images.yaml is malformed at line ", ex.Message, StringComparison.Ordinal);
     }
@@ -382,7 +382,7 @@ public class StewardSkillTests
         var gateway = new FakeGateway();
         gateway.Files["mirror/images.yaml"] = yaml.Replace("\\n", "\n", StringComparison.Ordinal);
 
-        var ex = await Assert.ThrowsAsync<GatewayException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<MirrorConfigException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
 
         Assert.Equal(expected, ex.Message);
     }
@@ -396,7 +396,7 @@ public class StewardSkillTests
         var gateway = new FakeGateway();
         gateway.Files["mirror/images.yaml"] = yaml.Replace("\\n", "\n", StringComparison.Ordinal);
 
-        var ex = await Assert.ThrowsAsync<GatewayException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<MirrorConfigException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
 
         Assert.StartsWith("mirror/images.yaml", ex.Message, StringComparison.Ordinal);
     }
@@ -410,7 +410,7 @@ public class StewardSkillTests
         var gateway = new FakeGateway();
         gateway.Files["mirror/images.yaml"] = yaml.Replace("\\n", "\n", StringComparison.Ordinal);
 
-        var ex = await Assert.ThrowsAsync<GatewayException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<MirrorConfigException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
 
         Assert.StartsWith($"mirror/images.yaml is malformed at line {line}: ", ex.Message, StringComparison.Ordinal);
     }
@@ -429,7 +429,7 @@ public class StewardSkillTests
                 target: mirror/ghcr.io/renovatebot/renovate:45.48.4
             """;
 
-        var ex = await Assert.ThrowsAsync<GatewayException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<MirrorConfigException>(() => Skills(gateway).RunAsync("check_acr_mirrors", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
 
         Assert.Equal("mirror/images.yaml entries 1 and 3 have duplicate source ghcr.io/renovatebot/renovate:45.48.4", ex.Message);
     }

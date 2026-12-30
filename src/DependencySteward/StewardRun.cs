@@ -23,7 +23,7 @@ internal sealed class StewardActivities(StewardSkills skills)
                 Output = JsonDefaults.ToElement(output),
             };
         }
-        catch (Exception ex) when (ex is UnknownSkillException or InvalidSkillInputException)
+        catch (Exception ex) when (ex is UnknownSkillException or InvalidSkillInputException or MirrorConfigException)
         {
             throw new ApplicationFailureException(ex.Message, errorType: ex.GetType().Name, nonRetryable: true);
         }
@@ -52,6 +52,7 @@ internal sealed class StewardRunWorkflow
         }
         catch (ActivityFailureException ex) when (ex.InnerException is ApplicationFailureException failure)
         {
+            _status = TaskStatus.Failed;
             return new AgentTaskResult
             {
                 TaskId = request.TaskId,

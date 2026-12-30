@@ -58,7 +58,7 @@ internal static class Mirrors
         Finish(entry, pairs);
         if (pairs.Count == 0)
         {
-            throw new GatewayException("mirror/images.yaml has no mirror entries");
+            throw new MirrorConfigException("mirror/images.yaml has no mirror entries");
         }
         return pairs;
     }
@@ -78,17 +78,17 @@ internal static class Mirrors
         };
         if (missing is not null)
         {
-            throw new GatewayException($"mirror/images.yaml entry {entry.Number} ({(string.IsNullOrEmpty(entry.Source) ? null : entry.Source) ?? (string.IsNullOrEmpty(entry.Target) ? null : entry.Target) ?? "no source or target"}) is missing {missing}");
+            throw new MirrorConfigException($"mirror/images.yaml entry {entry.Number} ({(string.IsNullOrEmpty(entry.Source) ? null : entry.Source) ?? (string.IsNullOrEmpty(entry.Target) ? null : entry.Target) ?? "no source or target"}) is missing {missing}");
         }
         var duplicate = pairs.FindIndex(p => p.Source == entry.Source);
         if (duplicate >= 0)
         {
-            throw new GatewayException($"mirror/images.yaml entries {duplicate + 1} and {entry.Number} have duplicate source {entry.Source}");
+            throw new MirrorConfigException($"mirror/images.yaml entries {duplicate + 1} and {entry.Number} have duplicate source {entry.Source}");
         }
         pairs.Add(new MirrorPair(entry.Source!, entry.Target!));
     }
 
-    private static GatewayException Malformed(int line, string text) =>
+    private static MirrorConfigException Malformed(int line, string text) =>
         new($"mirror/images.yaml is malformed at line {line}: {text}");
 
     private static string Scalar(string value)

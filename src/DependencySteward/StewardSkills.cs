@@ -218,6 +218,8 @@ internal sealed class StewardSkills(GatewayTools gateway)
 
 internal sealed class ToolFailure(string message) : Exception(message);
 
+internal sealed class MirrorConfigException(string message) : Exception(message);
+
 internal sealed class UnknownSkillException(string skillId) : Exception($"unknown skill '{skillId}'");
 
 internal sealed class InvalidSkillInputException(string message) : Exception(message);

@@ -8,6 +8,7 @@ using Temporalio.Testing;
 
 namespace DependencySteward.Tests;
 
+[Collection("steward-host")]
 public class HostTests
 {
     private static async Task<AgentTaskResult> SendAsync(HttpClient client, string skill, string input)
