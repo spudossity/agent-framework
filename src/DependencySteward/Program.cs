@@ -55,10 +55,18 @@ builder.Services.AddSingleton<GatewayTools>();
 builder.Services.AddSingleton<StewardSkills>();
 builder.Services.AddSingleton<StewardActivities>();
 builder.Services.AddSingleton<ITaskBackend>(sp => new TemporalTaskBackend(sp.GetRequiredService<ITemporalClient>(), AgentName));
+var firstNewService = builder.Services.Count;
 builder.Services
     .AddHostedTemporalWorker(TaskQueues.For(AgentName))
     .AddWorkflow<StewardRunWorkflow>()
     .AddSingletonActivities<StewardActivities>();
+var workerIndex = Enumerable.Range(firstNewService, builder.Services.Count - firstNewService)
+    .Single(i => builder.Services[i].ServiceType == typeof(IHostedService));
+var workerFactory = builder.Services[workerIndex].ImplementationFactory!;
+builder.Services[workerIndex] = ServiceDescriptor.Singleton<IHostedService>(sp => new StewardTemporalWorkerService(
+    sp,
+    provider => (TemporalWorkerService)workerFactory(provider),
+    sp.GetRequiredService<ILogger<StewardTemporalWorkerService>>()));
 
 var app = builder.Build();
 var card = new AgentCard
@@ -74,7 +82,10 @@ var card = new AgentCard
     ],
     Extensions = new AgentExtensions { TaskQueue = TaskQueues.For(AgentName) },
 };
-app.MapAgentA2A(card, app.Services.GetRequiredService<ITaskBackend>());
+app.MapAgentA2A(
+    card,
+    app.Services.GetRequiredService<ITaskBackend>(),
+    _ => Task.FromResult(app.Services.GetServices<IHostedService>().OfType<StewardTemporalWorkerService>().Any(w => w.IsRunning)));
 app.Run();
 
 internal sealed partial class Program;
