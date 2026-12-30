@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentSdk.Contracts;
 using DependencySteward;
 
 namespace DependencySteward.Tests;
