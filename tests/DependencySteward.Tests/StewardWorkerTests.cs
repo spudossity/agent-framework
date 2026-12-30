@@ -90,7 +90,12 @@ public class StewardWorkerTests
 
         public HttpClient Http { get; }
 
-        public static async Task<Steward> StartAsync(string temporalAddress, Func<Func<IServiceProvider, TemporalWorkerService>, Func<IServiceProvider, TemporalWorkerService>>? wrap = null)
+        public StewardTemporalWorkerService Service => _factory.Services
+            .GetServices<Microsoft.Extensions.Hosting.IHostedService>()
+            .OfType<StewardTemporalWorkerService>()
+            .Single();
+
+        public static async Task<Steward> StartAsync(string temporalAddress, Func<Func<IServiceProvider, TemporalWorkerService>, Func<IServiceProvider, TemporalWorkerService>>? wrap = null, Func<TemporalWorkerService, CancellationToken, Task>? stopWorker = null)
         {
             var gateway = new FakeGateway();
             gateway.Files["mirror/images.yaml"] = ValidMirrors;
@@ -113,6 +118,8 @@ public class StewardWorkerTests
                     return new StewardTemporalWorkerService(sp, wrap?.Invoke(createWorker) ?? createWorker, sp.GetRequiredService<ILogger<StewardTemporalWorkerService>>())
                     {
                         InitialRetryDelay = TimeSpan.FromMilliseconds(50),
+                        StopTimeout = stopWorker is null ? TimeSpan.FromSeconds(10) : TimeSpan.FromMilliseconds(300),
+                        StopWorker = stopWorker ?? ((worker, token) => worker.StopAsync(token)),
                     };
                 });
             }));
@@ -201,6 +208,66 @@ public class StewardWorkerTests
         Assert.Equal(HttpStatusCode.OK, health.StatusCode);
         await AssertCompletesAsync(temporal.Client);
         Assert.Equal(2, created.Count);
+    }
+
+    [Fact]
+    public async Task StopTimeoutFailsHardWithoutStartingASecondWorker()
+    {
+        await using var temporal = await StartTemporalAsync();
+        var created = new List<TemporalWorkerService>();
+        var steward = await Steward.StartAsync(
+            temporal.Client.Connection.Options.TargetHost!,
+            real => sp =>
+            {
+                var worker = real(sp);
+                lock (created)
+                {
+                    created.Add(worker);
+                }
+                return worker;
+            },
+            (_, _) => new TaskCompletionSource().Task);
+        var service = steward.Service;
+        await EventuallyAsync(() => Task.FromResult(created.Count == 1 && created[0].ExecuteTask is not null));
+        await EventuallyAsync(async () => (await steward.Http.GetAsync("/readyz")).IsSuccessStatusCode);
+
+        var disposing = steward.DisposeAsync().AsTask();
+        await EventuallyAsync(() => Task.FromResult(service.ExecuteTask!.IsCompleted));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ExecuteTask!);
+        Assert.False(service.IsRunning);
+        Assert.Single(created);
+        Assert.False(created[0].ExecuteTask!.IsCompleted);
+
+        await created[0].StopAsync(CancellationToken.None);
+        await disposing;
+    }
+
+    [Fact]
+    public async Task ReplacementIsCreatedOnlyAfterOldWorkerExecuteTaskCompleted()
+    {
+        await using var temporal = await StartTemporalAsync();
+        var created = new List<TemporalWorkerService>();
+        var oldWorkerCompletedWhenReplaced = false;
+        await using var steward = await Steward.StartAsync(temporal.Client.Connection.Options.TargetHost!, real => sp =>
+        {
+            lock (created)
+            {
+                if (created.Count == 1)
+                {
+                    oldWorkerCompletedWhenReplaced = created[0].ExecuteTask!.IsCompleted;
+                }
+                var worker = real(sp);
+                created.Add(worker);
+                return worker;
+            }
+        });
+
+        await EventuallyAsync(() => Task.FromResult(created.Count == 1 && created[0].ExecuteTask is not null));
+        await created[0].StopAsync(CancellationToken.None);
+        await EventuallyAsync(() => Task.FromResult(created.Count == 2));
+
+        Assert.True(oldWorkerCompletedWhenReplaced);
     }
 
     [Fact]
