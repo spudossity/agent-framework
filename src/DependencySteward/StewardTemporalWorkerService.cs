@@ -27,6 +27,11 @@ internal sealed partial class StewardTemporalWorkerService(
 
     internal Func<IServiceProvider, TemporalWorkerService> CreateWorker => createWorker;
 
+    private volatile bool _running;
+
+    /// <summary>True only while an inner Temporal worker is started and has not exited.</summary>
+    internal bool IsRunning => _running;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await Task.Yield();
@@ -41,6 +46,7 @@ internal sealed partial class StewardTemporalWorkerService(
                 worker = createWorker(services);
                 await worker.StartAsync(stoppingToken);
                 started.Restart();
+                _running = true;
                 var exited = worker.ExecuteTask ?? Task.CompletedTask;
                 await Task.WhenAny(exited, Task.Delay(Timeout.Infinite, stoppingToken));
                 if (stoppingToken.IsCancellationRequested)
@@ -60,6 +66,7 @@ internal sealed partial class StewardTemporalWorkerService(
             }
             finally
             {
+                _running = false;
                 await DisposeAsync(worker);
             }
 

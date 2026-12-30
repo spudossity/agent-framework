@@ -82,7 +82,10 @@ var card = new AgentCard
     ],
     Extensions = new AgentExtensions { TaskQueue = TaskQueues.For(AgentName) },
 };
-app.MapAgentA2A(card, app.Services.GetRequiredService<ITaskBackend>());
+app.MapAgentA2A(
+    card,
+    app.Services.GetRequiredService<ITaskBackend>(),
+    _ => Task.FromResult(app.Services.GetServices<IHostedService>().OfType<StewardTemporalWorkerService>().Any(w => w.IsRunning)));
 app.Run();
 
 internal sealed partial class Program;
