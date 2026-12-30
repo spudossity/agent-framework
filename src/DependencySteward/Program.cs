@@ -62,10 +62,10 @@ builder.Services
     .AddSingletonActivities<StewardActivities>();
 var workerIndex = Enumerable.Range(firstNewService, builder.Services.Count - firstNewService)
     .Single(i => builder.Services[i].ServiceType == typeof(IHostedService));
-var createWorker = (Func<IServiceProvider, TemporalWorkerService>)builder.Services[workerIndex].ImplementationFactory!;
+var workerFactory = builder.Services[workerIndex].ImplementationFactory!;
 builder.Services[workerIndex] = ServiceDescriptor.Singleton<IHostedService>(sp => new StewardTemporalWorkerService(
     sp,
-    createWorker,
+    provider => (TemporalWorkerService)workerFactory(provider),
     sp.GetRequiredService<ILogger<StewardTemporalWorkerService>>()));
 
 var app = builder.Build();
