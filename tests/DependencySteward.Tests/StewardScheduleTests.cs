@@ -452,7 +452,7 @@ public class StewardScheduleTests
         await EventuallyAsync(() => Task.FromResult(!gateway.Calls.IsEmpty));
         Assert.Single(await ScheduledRunsAsync(temporal.Client));
 
-        await temporal.Client.GetScheduleHandle(ScheduleId).TriggerAsync(ScheduleOverlapPolicy.Skip);
+        await temporal.Client.GetScheduleHandle(ScheduleId).TriggerAsync(new ScheduleTriggerOptions { Overlap = ScheduleOverlapPolicy.Skip });
         await Task.Delay(1500);
         var running = await ScheduledRunsAsync(temporal.Client);
         Assert.Single(running);
@@ -460,7 +460,7 @@ public class StewardScheduleTests
 
         gate.SetResult();
         await EventuallyAsync(async () => await CompletedRunsAsync(temporal.Client) == 1);
-        await temporal.Client.GetScheduleHandle(ScheduleId).TriggerAsync(ScheduleOverlapPolicy.Skip);
+        await temporal.Client.GetScheduleHandle(ScheduleId).TriggerAsync(new ScheduleTriggerOptions { Overlap = ScheduleOverlapPolicy.Skip });
         await EventuallyAsync(async () => await CompletedRunsAsync(temporal.Client) == 2);
     }
 
