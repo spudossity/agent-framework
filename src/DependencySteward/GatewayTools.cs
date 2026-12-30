@@ -8,7 +8,7 @@ internal sealed class GatewayException(string message) : Exception(message);
 
 internal sealed class GatewayTools(IMcpToolClient mcp)
 {
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    internal static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
     };

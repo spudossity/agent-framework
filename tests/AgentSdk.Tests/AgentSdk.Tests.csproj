@@ -16,6 +16,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/AgentSdk/AgentSdk.csproj" />
+    <ProjectReference Include="../../src/DependencySteward/DependencySteward.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

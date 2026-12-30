@@ -4,5 +4,6 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="DependencySteward.Tests" />
+    <InternalsVisibleTo Include="AgentSdk.Tests" />
   </ItemGroup>
 </Project>

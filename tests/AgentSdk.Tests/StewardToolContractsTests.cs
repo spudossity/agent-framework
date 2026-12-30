@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using AgentSdk.Contracts;
+using DependencySteward;
 using ModelContextProtocol;
 
 namespace AgentSdk.Tests;
@@ -8,11 +9,6 @@ namespace AgentSdk.Tests;
 public class StewardToolContractsTests
 {
     private static readonly DateTimeOffset Time = DateTimeOffset.Parse("2026-12-30T12:00:00+00:00", CultureInfo.InvariantCulture);
-
-    private static readonly JsonSerializerOptions StewardOptions = new(JsonSerializerDefaults.Web)
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-    };
 
     public static TheoryData<string, string> Cases()
     {
@@ -322,7 +318,7 @@ public class StewardToolContractsTests
     private static JsonSerializerOptions Options(string serializer) => serializer switch
     {
         "mcp" => McpJsonUtilities.DefaultOptions,
-        "steward" => StewardOptions,
+        "steward" => GatewayTools.Options,
         _ => throw new ArgumentOutOfRangeException(nameof(serializer), serializer, null),
     };
 
