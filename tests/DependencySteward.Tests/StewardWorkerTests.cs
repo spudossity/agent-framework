@@ -109,6 +109,7 @@ public class StewardWorkerTests
 
             var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             {
+                StewardTestHost.RemoveSchedule(services);
                 if (logs is not null)
                 {
                     services.AddSingleton(logs);

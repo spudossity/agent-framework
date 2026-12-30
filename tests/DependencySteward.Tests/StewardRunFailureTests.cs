@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using AgentSdk.A2A;
 using AgentSdk.Contracts;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Temporalio.Client;
 using Temporalio.Testing;
 
@@ -71,7 +72,7 @@ public class StewardRunFailureTests
         Environment.SetEnvironmentVariable("MCP_GATEWAY_URL", mcp.Address.ToString());
         Environment.SetEnvironmentVariable("MCP_TOKEN_PATH", tokenPath);
 
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureTestServices(StewardTestHost.RemoveSchedule));
         using var client = factory.CreateClient();
         await test(client, temporal);
     }
