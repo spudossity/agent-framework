@@ -1,9 +1,11 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Text.Json;
 using AgentSdk.A2A;
 using AgentSdk.Contracts;
 using AgentSdk.Observability;
+using Temporalio.Api.Enums.V1;
 using Temporalio.Client;
 using Temporalio.Client.Schedules;
 using Temporalio.Common;
@@ -36,6 +38,7 @@ internal sealed class StewardScheduledRunWorkflow
     private static readonly string[] Skills = ["triage_renovate_prs", "check_acr_mirrors"];
 
     [WorkflowRun]
+    [SuppressMessage("Performance", "CA1822", Justification = "Temporal [WorkflowRun] must be an instance method")]
     public async Task<IReadOnlyList<AgentTaskResult>> RunAsync()
     {
         var results = new List<AgentTaskResult>();
@@ -208,7 +211,7 @@ internal sealed partial class StewardScheduleService : BackgroundService
                     await client.CreateScheduleAsync(
                         ScheduleId,
                         Desired(new ScheduleState()),
-                        new ScheduleOptions { TriggerImmediately = true, RpcOptions = rpc });
+                        new ScheduleOptions { TriggerImmediately = true, Rpc = rpc });
                     _snapshot = new Snapshot(false, TimeProvider.GetUtcNow());
                     return "created";
                 }
