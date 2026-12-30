@@ -55,10 +55,18 @@ builder.Services.AddSingleton<GatewayTools>();
 builder.Services.AddSingleton<StewardSkills>();
 builder.Services.AddSingleton<StewardActivities>();
 builder.Services.AddSingleton<ITaskBackend>(sp => new TemporalTaskBackend(sp.GetRequiredService<ITemporalClient>(), AgentName));
+var firstNewService = builder.Services.Count;
 builder.Services
     .AddHostedTemporalWorker(TaskQueues.For(AgentName))
     .AddWorkflow<StewardRunWorkflow>()
     .AddSingletonActivities<StewardActivities>();
+var workerIndex = Enumerable.Range(firstNewService, builder.Services.Count - firstNewService)
+    .Single(i => builder.Services[i].ServiceType == typeof(IHostedService));
+var createWorker = (Func<IServiceProvider, TemporalWorkerService>)builder.Services[workerIndex].ImplementationFactory!;
+builder.Services[workerIndex] = ServiceDescriptor.Singleton<IHostedService>(sp => new StewardTemporalWorkerService(
+    sp,
+    createWorker,
+    sp.GetRequiredService<ILogger<StewardTemporalWorkerService>>()));
 
 var app = builder.Build();
 var card = new AgentCard
