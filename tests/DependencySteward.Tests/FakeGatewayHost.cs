@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json;
+using AgentSdk.Contracts;
 using DependencySteward;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
