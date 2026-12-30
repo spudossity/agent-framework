@@ -23,6 +23,14 @@ internal sealed partial class StewardTemporalWorkerService(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Temporal worker did not stop cleanly")]
     private static partial void LogWorkerStopFailed(ILogger logger, Exception exception);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "Temporal worker is still running {Timeout} after stop was requested; failing the host instead of starting a second worker")]
+    private static partial void LogWorkerStillRunning(ILogger logger, TimeSpan timeout);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Temporal worker is still running {Timeout} after stop was requested during host shutdown")]
+    private static partial void LogWorkerStillRunningOnShutdown(ILogger logger, TimeSpan timeout);
+
+    internal TimeSpan StopTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
     internal TimeSpan InitialRetryDelay { get; init; } = TimeSpan.FromSeconds(1);
 
     internal Func<IServiceProvider, TemporalWorkerService> CreateWorker => createWorker;
@@ -67,7 +75,7 @@ internal sealed partial class StewardTemporalWorkerService(
             finally
             {
                 _running = false;
-                await DisposeAsync(worker);
+                await DisposeAsync(worker, stoppingToken);
             }
 
             if (worker is not null && started.Elapsed >= HealthyRun)
@@ -94,24 +102,48 @@ internal sealed partial class StewardTemporalWorkerService(
             .WaitAsync(ConnectTimeout, stoppingToken);
     }
 
-    private async Task DisposeAsync(TemporalWorkerService? worker)
+    private async Task DisposeAsync(TemporalWorkerService? worker, CancellationToken stoppingToken)
     {
         if (worker is null)
         {
             return;
         }
+
+        var execute = worker.ExecuteTask;
+        using var timeout = new CancellationTokenSource(StopTimeout);
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await worker.StopAsync(timeout.Token);
+            await worker.StopAsync(timeout.Token).WaitAsync(timeout.Token);
         }
         catch (Exception ex)
         {
             LogWorkerStopFailed(logger, ex);
         }
-        finally
+
+        if (execute is { IsCompleted: false })
         {
-            worker.Dispose();
+            try
+            {
+                await execute.WaitAsync(timeout.Token);
+            }
+            catch (Exception)
+            {
+                // A faulted or timed-out wait is judged by IsCompleted below.
+            }
         }
+
+        if (execute is { IsCompleted: false })
+        {
+            // The old worker may still be polling: never dispose it and never start a replacement.
+            if (stoppingToken.IsCancellationRequested)
+            {
+                LogWorkerStillRunningOnShutdown(logger, StopTimeout);
+                return;
+            }
+            LogWorkerStillRunning(logger, StopTimeout);
+            throw new InvalidOperationException("The previous Temporal worker did not stop; refusing to start a second worker.");
+        }
+
+        worker.Dispose();
     }
 }
