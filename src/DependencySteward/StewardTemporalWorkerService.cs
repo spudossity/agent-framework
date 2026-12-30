@@ -28,8 +28,6 @@ internal sealed partial class StewardTemporalWorkerService(
 
     internal TimeSpan StopTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
-    internal Func<TemporalWorkerService, CancellationToken, Task> StopWorker { get; init; } = (worker, token) => worker.StopAsync(token);
-
     internal TimeSpan InitialRetryDelay { get; init; } = TimeSpan.FromSeconds(1);
 
     internal Func<IServiceProvider, TemporalWorkerService> CreateWorker => createWorker;
@@ -112,7 +110,7 @@ internal sealed partial class StewardTemporalWorkerService(
         using var timeout = new CancellationTokenSource(StopTimeout);
         try
         {
-            await StopWorker(worker, timeout.Token).WaitAsync(timeout.Token);
+            await worker.StopAsync(timeout.Token).WaitAsync(timeout.Token);
         }
         catch (Exception ex)
         {
