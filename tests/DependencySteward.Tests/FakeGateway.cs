@@ -24,6 +24,7 @@ internal sealed class FakeGateway : IMcpToolClient
     public ConcurrentQueue<(string Tool, string Args)> Calls { get; } = new();
     public List<(string Repo, int Pr, string Body)> Posted { get; } = [];
     public string? ListError { get; set; }
+    public int FileFailures { get; set; }
     public HashSet<(string Repo, int Number)> CloseOnSecondRead { get; } = [];
 
     public IEnumerable<string> ToolsCalled => Calls.Select(c => c.Tool);
@@ -73,6 +74,11 @@ internal sealed class FakeGateway : IMcpToolClient
     private GetFileResult GetFile(JsonElement a)
     {
         var path = a.GetProperty("path").GetString()!;
+        if (FileFailures > 0)
+        {
+            FileFailures--;
+            return new GetFileResult("", path, "", 0, "", false, "unavailable");
+        }
         return Files.TryGetValue(path, out var content)
             ? new GetFileResult(a.GetProperty("repo").GetString()!, path, "main", content.Length, content, false, null)
             : new GetFileResult("", path, "", 0, "", false, "not_found");
