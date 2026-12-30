@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   release:
-    uses: spudossity/actions/.github/workflows/release.yml@4f486ce348bdbe807c20e6399d0db34145484dc2 # v0.6.2
+    uses: spudossity/actions/.github/workflows/release.yml@f3119dabdcbfe4691cef7d4e4b47a0f991522d53 # v0.6.3
     secrets:
       RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
