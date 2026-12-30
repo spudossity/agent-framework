@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.1](https://github.com/spudossity/agent-framework/compare/v0.3.0...v0.3.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **mcp-gateway:** lower steward upstream response cap to 2 MiB ([#91](https://github.com/spudossity/agent-framework/issues/91)) ([9d3f765](https://github.com/spudossity/agent-framework/commit/9d3f76565d2ba0a854ecf66607e2938c49102598)), refs [#70](https://github.com/spudossity/agent-framework/issues/70)
+* **orchestrator:** deserialize registry response async with cancellation ([#102](https://github.com/spudossity/agent-framework/issues/102)) ([204f20f](https://github.com/spudossity/agent-framework/commit/204f20f8fe4e9a24fc65ccead8dcdaf0e392d144))
+* **orchestrator:** treat null registry name/card as malformed and fall back ([#88](https://github.com/spudossity/agent-framework/issues/88)) ([60a406f](https://github.com/spudossity/agent-framework/commit/60a406fbaac6e1ef5227951b512d6e461ab38bbf))
+* **steward:** fail check_acr_mirrors on malformed or incomplete mirror config ([#90](https://github.com/spudossity/agent-framework/issues/90)) ([e1832a2](https://github.com/spudossity/agent-framework/commit/e1832a2e20dbd4c2354088eba4147a73717fcbf3))
+* **steward:** mark run Failed on ApplicationFailure and stop retrying mirror config errors ([#100](https://github.com/spudossity/agent-framework/issues/100)) ([ece4b70](https://github.com/spudossity/agent-framework/commit/ece4b70624a7153ef8fbd7fd7416d88b22b6bfc5)), refs [#93](https://github.com/spudossity/agent-framework/issues/93)
+
 ## [0.3.0](https://github.com/spudossity/agent-framework/compare/v0.2.0...v0.3.0) (2026-12-23)
 
 
