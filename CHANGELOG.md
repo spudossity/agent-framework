@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0](https://github.com/spudossity/agent-framework/compare/v0.3.1...v0.4.0) (2026-12-30)
+
+
+### Features
+
+* **steward:** schedule steward runs with Temporal ([#110](https://github.com/spudossity/agent-framework/issues/110)) ([53ff278](https://github.com/spudossity/agent-framework/commit/53ff27890d537e78cdfa89dd336132c7b109a417))
+
+
+### Bug Fixes
+
+* **steward:** never start a replacement while the old inner worker may still be polling ([#111](https://github.com/spudossity/agent-framework/issues/111)) ([331fb40](https://github.com/spudossity/agent-framework/commit/331fb4052c1997c66d395d3319e93f97794e7a1c))
+* **steward:** retry Temporal worker connections and add heartbeats ([#106](https://github.com/spudossity/agent-framework/issues/106)) ([2103d11](https://github.com/spudossity/agent-framework/commit/2103d11ed20d3c38d472e740d00e27f3dac74cca))
+
 ## [0.3.1](https://github.com/spudossity/agent-framework/compare/v0.3.0...v0.3.1) (2026-12-30)
 
 
