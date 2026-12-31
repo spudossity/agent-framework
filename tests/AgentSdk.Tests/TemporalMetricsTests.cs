@@ -16,6 +16,10 @@ namespace AgentSdk.Tests;
 public class MetricsProbeWorkflow
 {
     [WorkflowRun]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Temporal workflow run methods must be instance methods.")]
     public Task<string> RunAsync() => Task.FromResult("done");
 }
 
