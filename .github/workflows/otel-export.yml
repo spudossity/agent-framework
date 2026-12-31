@@ -14,7 +14,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: spudossity/actions/.github/workflows/otel-export.yml@f3119dabdcbfe4691cef7d4e4b47a0f991522d53  # v0.6.3
+    uses: spudossity/actions/.github/workflows/otel-export.yml@3f5f9b7828e8c8cba9f1dc76836fa3512608078e  # v0.7.1
     with:
       run-id: ${{ github.event.workflow_run.id }}
     secrets:
