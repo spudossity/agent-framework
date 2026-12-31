@@ -5,6 +5,7 @@ using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Temporalio.Client;
+using Temporalio.Extensions.DiagnosticSource;
 using Temporalio.Extensions.OpenTelemetry;
 using Temporalio.Runtime;
 
@@ -51,7 +52,6 @@ public static class Telemetry
                 Metrics = new MetricsOptions
                 {
                     CustomMetricMeter = new CustomMetricMeter(meter ?? new Meter(TemporalMeterName)),
-                    MetricPrefix = "temporal_",
                 },
             },
         });
