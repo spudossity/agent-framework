@@ -1,0 +1,27 @@
+name: CI Handback
+
+on:
+  workflow_run:
+    workflows: ["ci", "build-push"]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: ci-handback-pr-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  handback:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_branch, 'claude/')
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    uses: spudossity/actions/.github/workflows/ci-handback.yml@3738d10082f277d111f49602bed1a9b1c2cbf694 # v0.7.0
+    with:
+      run-id: ${{ github.event.workflow_run.id }}
+      workflows: '["ci", "build-push"]'
+    secrets:
+      RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
