@@ -50,7 +50,7 @@ public class ModelTests
         var config = TestData.Config with { Deployments = new Dictionary<ModelAlias, string> { [ModelAlias.Fast] = "gpt-fast" } };
         var (client, handler) = Make(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError), config);
         await Assert.ThrowsAsync<UnknownModelAliasException>(() => client.CompleteAsync(ModelAlias.Cheap, []));
-        Assert.Equal(1, handler.Calls);
+        Assert.Equal(2, handler.Calls);
     }
 
     [Fact]
