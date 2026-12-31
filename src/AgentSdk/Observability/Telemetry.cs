@@ -1,9 +1,12 @@
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using Temporalio.Client;
 using Temporalio.Extensions.OpenTelemetry;
+using Temporalio.Runtime;
 
 namespace AgentSdk.Observability;
 
@@ -26,7 +29,32 @@ public static class Telemetry
     public const string K8sNamespaceName = "k8s.namespace.name";
     public const string PeerSource = "agent.peer.source";
 
+    /// <summary>Meter carrying the Temporal SDK metrics (temporal_workflow_completed, temporal_workflow_failed, ...).</summary>
+    public const string TemporalMeterName = "Temporalio";
+
     public static ActivitySource Source { get; } = new(SourceName);
+
+    private static readonly Lazy<TemporalRuntime> SharedTemporalRuntime = new(() => CreateTemporalRuntime());
+
+    /// <summary>Process-wide Temporal runtime whose SDK metrics are published on <see cref="TemporalMeterName"/>.</summary>
+    public static TemporalRuntime TemporalRuntime => SharedTemporalRuntime.Value;
+
+    /// <summary>
+    /// Creates a Temporal runtime that bridges SDK metrics into System.Diagnostics.Metrics with the standard
+    /// SDK names (prefix <c>temporal_</c>). Defaults to the <see cref="TemporalMeterName"/> meter.
+    /// </summary>
+    public static TemporalRuntime CreateTemporalRuntime(Meter? meter = null) =>
+        new(new TemporalRuntimeOptions
+        {
+            Telemetry = new TelemetryOptions
+            {
+                Metrics = new MetricsOptions
+                {
+                    CustomMetricMeter = new CustomMetricMeter(meter ?? new Meter(TemporalMeterName)),
+                    MetricPrefix = "temporal_",
+                },
+            },
+        });
 
     public static string? CurrentTraceparent()
     {
@@ -68,8 +96,12 @@ public static class Telemetry
                 .AddHttpClientInstrumentation())
             .WithMetrics(metrics => metrics
                 .AddMeter(SourceName)
+                .AddMeter(TemporalMeterName)
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation());
+
+        // Every Temporal client (and every worker built from it) shares the metrics-bridged runtime.
+        services.Configure<TemporalClientConnectOptions>(options => options.Runtime = TemporalRuntime);
 
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT")))
         {
