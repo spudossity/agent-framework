@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/spudossity/agent-framework/compare/v0.4.0...v0.5.0) (2026-12-31)
+
+
+### Features
+
+* **AgentSdk:** export Temporal SDK metrics through OpenTelemetry ([#115](https://github.com/spudossity/agent-framework/issues/115)) ([77fd8da](https://github.com/spudossity/agent-framework/commit/77fd8da14adf29511765e42522547f9f3523a935))
+
 ## [0.4.0](https://github.com/spudossity/agent-framework/compare/v0.3.1...v0.4.0) (2026-12-30)
 
 
