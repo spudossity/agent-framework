@@ -18,7 +18,7 @@ jobs:
       actions: read
       contents: read
       pull-requests: read
-    uses: spudossity/actions/.github/workflows/ci-handback.yml@3738d10082f277d111f49602bed1a9b1c2cbf694 # v0.7.0
+    uses: spudossity/actions/.github/workflows/ci-handback.yml@3f5f9b7828e8c8cba9f1dc76836fa3512608078e # v0.7.1
     with:
       run-id: ${{ github.event.workflow_run.id }}
       workflows: '["ci", "build-push"]'
