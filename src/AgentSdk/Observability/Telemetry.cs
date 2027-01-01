@@ -83,6 +83,20 @@ public static class Telemetry
         return Source.StartActivity(name, kind);
     }
 
+    /// <summary>
+    /// Shared Temporal connection settings. HTTP/2 PINGs every 30s keep idle long-poll connections alive
+    /// across hops that drop idle connections after ~5 minutes.
+    /// </summary>
+    public static void ConfigureTemporalConnection(TemporalClientConnectOptions options)
+    {
+        options.Runtime = TemporalRuntime;
+        options.KeepAlive = new KeepAliveOptions
+        {
+            Interval = TimeSpan.FromSeconds(30),
+            Timeout = TimeSpan.FromSeconds(15),
+        };
+    }
+
     public static IServiceCollection AddAgentTelemetry(this IServiceCollection services, string serviceName)
     {
         var builder = services.AddOpenTelemetry()
@@ -101,7 +115,7 @@ public static class Telemetry
                 .AddHttpClientInstrumentation());
 
         // Every Temporal client (and every worker built from it) shares the metrics-bridged runtime.
-        services.Configure<TemporalClientConnectOptions>(options => options.Runtime = TemporalRuntime);
+        services.Configure<TemporalClientConnectOptions>(ConfigureTemporalConnection);
 
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT")))
         {
