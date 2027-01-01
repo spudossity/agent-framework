@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/spudossity/agent-framework/compare/v0.5.0...v0.5.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* debounce Temporal readiness check ([#124](https://github.com/spudossity/agent-framework/issues/124)) ([1a7e004](https://github.com/spudossity/agent-framework/commit/1a7e00497d99789b43f0c8fdb17637b9842560c0))
+
 ## [0.5.0](https://github.com/spudossity/agent-framework/compare/v0.4.0...v0.5.0) (2026-12-31)
 
 
