@@ -26,6 +26,9 @@ public sealed class TemporalTaskBackend : ITaskBackend
 
     internal const int FailuresBeforeNotReady = 2;
 
+    // Kept well under kubelet's default 1s readiness probe timeout.
+    internal static readonly TimeSpan CheckTimeout = TimeSpan.FromMilliseconds(500);
+
     private readonly Func<CancellationToken, Task<bool>> _healthCheck;
     private int _consecutiveFailures;
 
@@ -166,12 +169,16 @@ public sealed class TemporalTaskBackend : ITaskBackend
     public async Task<bool> ReadyAsync(CancellationToken cancellationToken = default)
     {
         bool healthy;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(CheckTimeout);
         try
         {
-            healthy = await _healthCheck(cancellationToken);
+            healthy = await _healthCheck(deadline.Token);
         }
-        catch (Exception ex) when (ex is RpcException or HttpRequestException)
+        catch (Exception ex) when (ex is RpcException or HttpRequestException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
+            // A hung Check (deadline hit) counts as one failure, same as any other failed Check.
             healthy = false;
         }
 
