@@ -19,6 +19,6 @@ jobs:
       pull-requests: write
       issues: write
       id-token: write
-    uses: spudossity/actions/.github/workflows/claude.yml@3f5f9b7828e8c8cba9f1dc76836fa3512608078e  # v0.7.1
+    uses: spudossity/actions/.github/workflows/claude.yml@5badec45039c65ac704b9abe0c07c33f9528481d  # v0.8.0
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
