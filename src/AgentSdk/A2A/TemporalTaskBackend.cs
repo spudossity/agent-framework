@@ -24,10 +24,24 @@ public sealed class TemporalTaskBackend : ITaskBackend
     private readonly string _agentName;
     private readonly string _queue;
 
+    internal const int FailuresBeforeNotReady = 2;
+
+    // Kept well under kubelet's default 1s readiness probe timeout.
+    internal static readonly TimeSpan CheckTimeout = TimeSpan.FromMilliseconds(500);
+
+    private readonly Func<CancellationToken, Task<bool>> _healthCheck;
+    private int _consecutiveFailures;
+
     public TemporalTaskBackend(ITemporalClient client, string agentName)
+        : this(client, agentName, healthCheck: null)
+    {
+    }
+
+    internal TemporalTaskBackend(ITemporalClient client, string agentName, Func<CancellationToken, Task<bool>>? healthCheck)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentName);
         _client = client;
+        _healthCheck = healthCheck ?? (ct => client.Connection.CheckHealthAsync(options: new RpcOptions { CancellationToken = ct }));
         _agentName = agentName;
         _queue = TaskQueues.For(agentName);
     }
@@ -154,13 +168,26 @@ public sealed class TemporalTaskBackend : ITaskBackend
 
     public async Task<bool> ReadyAsync(CancellationToken cancellationToken = default)
     {
+        bool healthy;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(CheckTimeout);
         try
         {
-            return await _client.Connection.CheckHealthAsync(options: new RpcOptions { CancellationToken = cancellationToken });
+            healthy = await _healthCheck(deadline.Token);
         }
-        catch (Exception ex) when (ex is RpcException or HttpRequestException)
+        catch (Exception ex) when (ex is RpcException or HttpRequestException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            return false;
+            // A hung Check (deadline hit) counts as one failure, same as any other failed Check.
+            healthy = false;
         }
+
+        // One transient failed Check must not flap readiness; only sustained failure is not ready.
+        if (healthy)
+        {
+            Interlocked.Exchange(ref _consecutiveFailures, 0);
+            return true;
+        }
+        return Interlocked.Increment(ref _consecutiveFailures) < FailuresBeforeNotReady;
     }
 }
