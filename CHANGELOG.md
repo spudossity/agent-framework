@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/spudossity/agent-framework/compare/v0.5.1...v0.6.0) (2027-01-02)
+
+
+### Features
+
+* **agent-chat:** OpenAI-compatible chat endpoint with per-user auth ([#131](https://github.com/spudossity/agent-framework/issues/131)) ([0e2f464](https://github.com/spudossity/agent-framework/commit/0e2f464295a24eb186327d5fe69de9375367cb1b))
+
 ## [0.5.1](https://github.com/spudossity/agent-framework/compare/v0.5.0...v0.5.1) (2027-01-01)
 
 
