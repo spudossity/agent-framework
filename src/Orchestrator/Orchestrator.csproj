@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
     <ProjectReference Include="../AgentSdk/AgentSdk.csproj" />
+    <ProjectReference Include="../AgentChat/AgentChat.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="VerticalSlice.Tests" />
