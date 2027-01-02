@@ -10,6 +10,8 @@ namespace AgentChat.Tests;
 
 public sealed class ChatEndpointTests
 {
+    private static readonly string[] ServedModelIds = ["orchestrator"];
+
     private static ScriptedBackend Echo() => new(r => ScriptedBackend.Completed(r, "hello"));
 
     // C4
@@ -85,7 +87,7 @@ public sealed class ChatEndpointTests
         using var json = JsonDocument.Parse(await ok.Content.ReadAsStringAsync());
         Assert.Equal("list", json.RootElement.GetProperty("object").GetString());
         var ids = json.RootElement.GetProperty("data").EnumerateArray().Select(m => m.GetProperty("id").GetString()!).ToArray();
-        Assert.Equal(new[] { "orchestrator" }, ids);
+        Assert.Equal(ServedModelIds, ids);
         Assert.All(json.RootElement.GetProperty("data").EnumerateArray(), m =>
         {
             Assert.Equal("model", m.GetProperty("object").GetString());
