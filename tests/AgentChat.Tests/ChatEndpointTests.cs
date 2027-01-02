@@ -85,7 +85,7 @@ public sealed class ChatEndpointTests
         using var json = JsonDocument.Parse(await ok.Content.ReadAsStringAsync());
         Assert.Equal("list", json.RootElement.GetProperty("object").GetString());
         var ids = json.RootElement.GetProperty("data").EnumerateArray().Select(m => m.GetProperty("id").GetString()).ToArray();
-        Assert.Equal(["orchestrator", "specialist"], ids);
+        Assert.Equal(["orchestrator"], ids);
         Assert.All(json.RootElement.GetProperty("data").EnumerateArray(), m =>
         {
             Assert.Equal("model", m.GetProperty("object").GetString());
@@ -109,15 +109,33 @@ public sealed class ChatEndpointTests
         Assert.Equal(0, backend.Sends);
     }
 
+    [Theory]
+    [InlineData("specialist")]
+    [InlineData("gpt-4")]
+    public async Task Unknown_model_is_404_model_not_found(string model)
+    {
+        var backend = Echo();
+        await using var app = await Chat.StartAsync(backend);
+        using var client = app.GetTestClient();
+
+        var response = await client.SendAsync(Chat.Post(Chat.Key, Chat.Alice, "chat-1", Chat.Body("hi", model: model)));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var error = json.RootElement.GetProperty("error");
+        Assert.Equal("model_not_found", error.GetProperty("code").GetString());
+        Assert.Equal("invalid_request_error", error.GetProperty("type").GetString());
+        Assert.Equal(0, backend.Sends);
+    }
+
     [Fact]
-    public async Task Unknown_model_and_bad_messages_are_400()
+    public async Task Bad_messages_are_400()
     {
         await using var app = await Chat.StartAsync(Echo());
         using var client = app.GetTestClient();
 
         foreach (var body in new object[]
         {
-            Chat.Body("hi", model: "gpt-4"),
             new { model = "orchestrator", messages = Array.Empty<object>() },
             new { model = "orchestrator", messages = new[] { new { role = "assistant", content = "x" } } },
             new { model = "orchestrator", messages = new[] { new { role = "user", content = "  " } } },

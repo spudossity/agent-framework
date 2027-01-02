@@ -15,7 +15,7 @@ public sealed class ChatStreamingTests
         await using var app = await Chat.StartAsync(backend);
         using var client = app.GetTestClient();
 
-        var response = await client.SendAsync(Chat.Post(Chat.Key, Chat.Alice, "chat-1", Chat.Body("hi", model: "specialist", stream: true)));
+        var response = await client.SendAsync(Chat.Post(Chat.Key, Chat.Alice, "chat-1", Chat.Body("hi", model: "orchestrator", stream: true)));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
@@ -33,7 +33,7 @@ public sealed class ChatStreamingTests
         Assert.All(chunks, c =>
         {
             Assert.Equal("chat.completion.chunk", c.GetProperty("object").GetString());
-            Assert.Equal("specialist", c.GetProperty("model").GetString());
+            Assert.Equal("orchestrator", c.GetProperty("model").GetString());
         });
         var first = chunks[0].GetProperty("choices")[0];
         Assert.Equal("assistant", first.GetProperty("delta").GetProperty("role").GetString());

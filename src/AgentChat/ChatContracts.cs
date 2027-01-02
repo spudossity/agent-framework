@@ -6,9 +6,9 @@ namespace AgentChat;
 public static class ChatModels
 {
     public const string Orchestrator = "orchestrator";
-    public const string Specialist = "specialist";
 
-    public static readonly IReadOnlyList<string> All = [Orchestrator, Specialist];
+    // Only models that are actually routed are listed; do not advertise anything else.
+    public static readonly IReadOnlyList<string> All = [Orchestrator];
 }
 
 public sealed record ChatCompletionRequest

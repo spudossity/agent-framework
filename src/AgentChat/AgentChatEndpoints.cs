@@ -186,9 +186,16 @@ public static class AgentChatEndpoints
         model = null;
         input = null;
         stream = request?.Stream ?? false;
-        if (request is null || request.Model is null || !ChatModels.All.Contains(request.Model, StringComparer.Ordinal))
+        if (request is null || string.IsNullOrEmpty(request.Model))
         {
-            failure = Error(StatusCodes.Status400BadRequest, "invalid_request_error", "model must be one of: " + string.Join(", ", ChatModels.All));
+            failure = Error(StatusCodes.Status400BadRequest, "invalid_request_error", "model is required");
+            return false;
+        }
+        if (!ChatModels.All.Contains(request.Model, StringComparer.Ordinal))
+        {
+            failure = Json(
+                new { error = new { message = "The model does not exist or is not available.", type = "invalid_request_error", code = "model_not_found", param = "model" } },
+                StatusCodes.Status404NotFound);
             return false;
         }
         model = request.Model;
