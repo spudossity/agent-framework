@@ -3,8 +3,8 @@ using System.Text.Json;
 using AgentChat;
 using AgentSdk.Sessions;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
 
 namespace AgentChat.Tests;
 
