@@ -84,8 +84,8 @@ public sealed class ChatEndpointTests
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
         using var json = JsonDocument.Parse(await ok.Content.ReadAsStringAsync());
         Assert.Equal("list", json.RootElement.GetProperty("object").GetString());
-        var ids = json.RootElement.GetProperty("data").EnumerateArray().Select(m => m.GetProperty("id").GetString()).ToArray();
-        Assert.Equal(["orchestrator"], ids);
+        var ids = json.RootElement.GetProperty("data").EnumerateArray().Select(m => m.GetProperty("id").GetString()!).ToArray();
+        Assert.Equal(new[] { "orchestrator" }, ids);
         Assert.All(json.RootElement.GetProperty("data").EnumerateArray(), m =>
         {
             Assert.Equal("model", m.GetProperty("object").GetString());
@@ -176,7 +176,7 @@ public sealed class ChatEndpointTests
         Assert.Equal("second", seen.Input.GetProperty("text").GetString());
         Assert.Equal("chat-7", seen.SessionId);
         Assert.Equal(SessionMapping.UserIdFor(Chat.Alice), seen.UserId);
-        Assert.DoesNotContain('@', seen.UserId);
+        Assert.DoesNotContain('@', seen.UserId!);
         Assert.NotEqual(Guid.Empty, seen.TaskId);
     }
 
