@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/AgentSdk/AgentSdk.csproj" />
+    <Project Path="src/AgentChat/AgentChat.csproj" />
     <Project Path="src/Orchestrator/Orchestrator.csproj" />
     <Project Path="src/Specialist/Specialist.csproj" />
     <Project Path="src/ClusterMeta/ClusterMeta.csproj" />
@@ -9,6 +10,7 @@
     <Project Path="src/DependencySteward/DependencySteward.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/AgentChat.Tests/AgentChat.Tests.csproj" />
     <Project Path="tests/AgentSdk.Tests/AgentSdk.Tests.csproj" />
     <Project Path="tests/VerticalSlice.Tests/VerticalSlice.Tests.csproj" />
     <Project Path="tests/AgentRegistry.Tests/AgentRegistry.Tests.csproj" />

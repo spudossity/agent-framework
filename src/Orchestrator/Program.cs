@@ -1,3 +1,4 @@
+using AgentChat;
 using AgentSdk.A2A;
 using AgentSdk.Contracts;
 using AgentSdk.Discovery;
@@ -14,6 +15,13 @@ using Temporalio.Extensions.OpenTelemetry;
 const string AgentName = "orchestrator";
 
 var builder = WebApplication.CreateBuilder(args);
+var chat = AgentChatOptions.FromEnvironment();
+if (chat.Port is { } chatPort)
+{
+    // Second listener for the chat adapter, next to the A2A port (ASPNETCORE_HTTP_PORTS, default 8080).
+    var httpPorts = builder.Configuration["HTTP_PORTS"] ?? "8080";
+    builder.Configuration["HTTP_PORTS"] = $"{httpPorts};{chatPort}";
+}
 builder.Services.AddAgentTelemetry(AgentName);
 builder.Services.AddInMemorySessionStore();
 
@@ -72,7 +80,15 @@ var card = new AgentCard
     Skills = [new AgentSkill { Id = "orchestrate", Name = "orchestrate" }],
     Extensions = new AgentExtensions { TaskQueue = TaskQueues.For(AgentName) },
 };
+if (chat.Port is not null)
+{
+    app.UseAgentChatPortIsolation(chat);
+}
 app.MapAgentA2A(card, app.Services.GetRequiredService<ITaskBackend>());
+if (chat.Port is not null)
+{
+    app.MapAgentChat(chat, app.Services.GetRequiredService<ITaskBackend>());
+}
 app.Run();
 
 internal sealed partial class Program;
