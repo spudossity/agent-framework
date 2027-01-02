@@ -12,7 +12,7 @@ public sealed class SessionIsolationTests
 
     // C5
     [Fact]
-    public void C5_same_chat_id_from_two_emails_gives_two_session_keys()
+    public void C5SameChatIdFromTwoEmailsGivesTwoSessionKeys()
     {
         var alice = SessionMapping.KeyFor("orchestrator", Chat.Alice, ChatId);
         var bob = SessionMapping.KeyFor("orchestrator", Chat.Bob, ChatId);
@@ -25,7 +25,7 @@ public sealed class SessionIsolationTests
 
     // C5
     [Fact]
-    public void C5_user_id_is_lowercase_hex_sha256_of_the_trimmed_lowercased_email()
+    public void C5UserIdIsLowercaseHexSha256OfTheTrimmedLowercasedEmail()
     {
         var expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("alice@example.test"u8)).ToLowerInvariant();
 
@@ -36,7 +36,7 @@ public sealed class SessionIsolationTests
 
     // C5
     [Fact]
-    public async Task C5_two_emails_cannot_read_each_others_session_in_the_store()
+    public async Task C5TwoEmailsCannotReadEachOthersSessionInTheStore()
     {
         var store = new InMemorySessionStore();
         var aliceKey = SessionMapping.KeyFor("orchestrator", Chat.Alice, ChatId);
@@ -58,7 +58,7 @@ public sealed class SessionIsolationTests
 
     // C13
     [Fact]
-    public async Task C13_same_chat_id_sent_as_two_emails_returns_only_each_emails_own_session()
+    public async Task C13SameChatIdSentAsTwoEmailsReturnsOnlyEachEmailsOwnSession()
     {
         var backend = new SessionBackedBackend(new InMemorySessionStore());
         await using var app = await Chat.StartAsync(backend);
@@ -73,7 +73,7 @@ public sealed class SessionIsolationTests
 
     // C13: a write or continue by the other email does not change or extend the first email's session.
     [Fact]
-    public async Task C13_a_write_by_the_other_email_does_not_extend_the_first_session()
+    public async Task C13AWriteByTheOtherEmailDoesNotExtendTheFirstSession()
     {
         var store = new InMemorySessionStore();
         var backend = new SessionBackedBackend(store);
@@ -96,7 +96,7 @@ public sealed class SessionIsolationTests
 
     // C13: a disallowed email never reaches the session store.
     [Fact]
-    public async Task C13_a_disallowed_email_cannot_touch_an_existing_chat_id()
+    public async Task C13ADisallowedEmailCannotTouchAnExistingChatId()
     {
         var backend = new SessionBackedBackend(new InMemorySessionStore());
         await using var app = await Chat.StartAsync(backend);

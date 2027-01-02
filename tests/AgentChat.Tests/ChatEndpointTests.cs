@@ -19,7 +19,7 @@ public sealed class ChatEndpointTests
     [InlineData(Chat.Key, null, HttpStatusCode.Unauthorized)]
     [InlineData(Chat.Key, "  ", HttpStatusCode.Unauthorized)]
     [InlineData(Chat.Key, Chat.Mallory, HttpStatusCode.Forbidden)]
-    public async Task C4_completions_rejects_bad_key_missing_email_and_unlisted_email(string? key, string? email, HttpStatusCode expected)
+    public async Task C4CompletionsRejectsBadKeyMissingEmailAndUnlistedEmail(string? key, string? email, HttpStatusCode expected)
     {
         var backend = Echo();
         await using var app = await Chat.StartAsync(backend);
@@ -33,7 +33,7 @@ public sealed class ChatEndpointTests
 
     // C4
     [Fact]
-    public async Task C4_bad_key_wins_over_missing_email()
+    public async Task C4BadKeyWinsOverMissingEmail()
     {
         await using var app = await Chat.StartAsync(Echo());
         using var client = app.GetTestClient();
@@ -45,7 +45,7 @@ public sealed class ChatEndpointTests
 
     // C4
     [Fact]
-    public async Task C4_allowlist_is_trimmed_and_case_insensitive()
+    public async Task C4AllowlistIsTrimmedAndCaseInsensitive()
     {
         await using var app = await Chat.StartAsync(Echo());
         using var client = app.GetTestClient();
@@ -57,7 +57,7 @@ public sealed class ChatEndpointTests
 
     // C4
     [Fact]
-    public async Task C4_empty_configuration_fails_closed()
+    public async Task C4EmptyConfigurationFailsClosed()
     {
         var options = new AgentChatOptions();
         await using var app = await Chat.StartAsync(Echo(), options);
@@ -70,7 +70,7 @@ public sealed class ChatEndpointTests
 
     // C4
     [Fact]
-    public async Task C4_models_requires_the_same_auth()
+    public async Task C4ModelsRequiresTheSameAuth()
     {
         await using var app = await Chat.StartAsync(Echo());
         using var client = app.GetTestClient();
@@ -97,7 +97,7 @@ public sealed class ChatEndpointTests
     [InlineData(null)]
     [InlineData("has space")]
     [InlineData("a/b")]
-    public async Task Invalid_or_missing_chat_id_is_400(string? chatId)
+    public async Task InvalidOrMissingChatIdIs400(string? chatId)
     {
         var backend = Echo();
         await using var app = await Chat.StartAsync(backend);
@@ -112,7 +112,7 @@ public sealed class ChatEndpointTests
     [Theory]
     [InlineData("specialist")]
     [InlineData("gpt-4")]
-    public async Task Unknown_model_is_404_model_not_found(string model)
+    public async Task UnknownModelIs404ModelNotFound(string model)
     {
         var backend = Echo();
         await using var app = await Chat.StartAsync(backend);
@@ -129,7 +129,7 @@ public sealed class ChatEndpointTests
     }
 
     [Fact]
-    public async Task Bad_messages_are_400()
+    public async Task BadMessagesAre400()
     {
         await using var app = await Chat.StartAsync(Echo());
         using var client = app.GetTestClient();
@@ -147,7 +147,7 @@ public sealed class ChatEndpointTests
     }
 
     [Fact]
-    public async Task Only_the_last_user_message_is_the_task_input_and_user_id_is_the_email_hash()
+    public async Task OnlyTheLastUserMessageIsTheTaskInputAndUserIdIsTheEmailHash()
     {
         var body = new
         {
@@ -181,7 +181,7 @@ public sealed class ChatEndpointTests
     }
 
     [Fact]
-    public async Task Each_request_gets_a_new_task_id()
+    public async Task EachRequestGetsANewTaskId()
     {
         var ids = new List<Guid>();
         var backend = new ScriptedBackend(r =>
@@ -199,7 +199,7 @@ public sealed class ChatEndpointTests
     }
 
     [Fact]
-    public async Task Running_task_is_polled_until_it_completes()
+    public async Task RunningTaskIsPolledUntilItCompletes()
     {
         var polls = 0;
         var backend = new ScriptedBackend(
@@ -224,7 +224,7 @@ public sealed class ChatEndpointTests
     }
 
     [Fact]
-    public async Task Task_that_never_finishes_times_out_with_504()
+    public async Task TaskThatNeverFinishesTimesOutWith504()
     {
         var backend = new ScriptedBackend(r => AgentSdk.Contracts.AgentTaskResult.Running(r.TaskId), id => AgentSdk.Contracts.AgentTaskResult.Running(id));
         var options = new AgentChatOptions
@@ -243,7 +243,7 @@ public sealed class ChatEndpointTests
     }
 
     [Fact]
-    public async Task Failed_task_is_502()
+    public async Task FailedTaskIs502()
     {
         var backend = new ScriptedBackend(r => new AgentSdk.Contracts.AgentTaskResult { TaskId = r.TaskId, Status = AgentSdk.Contracts.TaskStatus.Failed });
         await using var app = await Chat.StartAsync(backend);
@@ -261,7 +261,7 @@ public sealed class ChatEndpointTests
     [InlineData(8081, "/healthz", 8081, false)]
     [InlineData(8081, "/v1/models", 8080, false)]
     [InlineData(8081, "/a2a", 8080, true)]
-    public async Task Port_isolation_keeps_chat_and_a2a_apart(int chatPort, string path, int localPort, bool reachesEndpoints)
+    public async Task PortIsolationKeepsChatAndA2aApart(int chatPort, string path, int localPort, bool reachesEndpoints)
     {
         var reached = false;
         var middleware = new ApplicationBuilder(new ServiceCollectionProvider());

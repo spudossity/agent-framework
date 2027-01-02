@@ -8,7 +8,7 @@ public sealed class ChatStreamingTests
 {
     // C8: the reply is sent as SSE after the run completes (the task API returns the finished result, not tokens).
     [Fact]
-    public async Task C8_stream_is_event_stream_in_order_and_ends_with_done()
+    public async Task C8StreamIsEventStreamInOrderAndEndsWithDone()
     {
         var text = new string('x', 50) + "é😀 tail";
         var backend = new ScriptedBackend(r => ScriptedBackend.Completed(r, text));
@@ -48,7 +48,7 @@ public sealed class ChatStreamingTests
     }
 
     [Fact]
-    public async Task Empty_reply_still_streams_role_stop_and_done()
+    public async Task EmptyReplyStillStreamsRoleStopAndDone()
     {
         var backend = new ScriptedBackend(r => ScriptedBackend.Completed(r, ""));
         await using var app = await Chat.StartAsync(backend);
@@ -62,7 +62,7 @@ public sealed class ChatStreamingTests
     }
 
     [Fact]
-    public async Task Non_stream_request_returns_one_json_completion()
+    public async Task NonStreamRequestReturnsOneJsonCompletion()
     {
         var backend = new ScriptedBackend(r => ScriptedBackend.Completed(r, "hello"));
         await using var app = await Chat.StartAsync(backend);
